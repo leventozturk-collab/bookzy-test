@@ -31676,7 +31676,7 @@ function ResultsSheet({
       kind: 'trigger',
       item: t
     })
-  }))), /*#__PURE__*/React.createElement(CSTrigBgSettings, null), /*#__PURE__*/React.createElement("div", {
+  }))), /*#__PURE__*/React.createElement("div", {
     onClick: () => setPage({
       kind: 'info'
     }),
@@ -38389,6 +38389,383 @@ function PSModeMenu({
 // ── Floating bottom bar — B3: detached Back + Camera circles flanking a
 // wide Search pill. Empty → ink "Search" (V1). With an ISBN → frosted
 // field showing the ISBN-13 (V3), both centered. ─────────────────────
+// Flags toast (Playground, V3) — design V3 · Pill from the Flags toast versions page, in the bottom bar's place.
+// When the scanned item has any compliance flag, the floating bar turns into the pill: the pill grows out of the search bar's width
+// while Back and Camera fade, and the bar fades out under it. One line: an amber badge with the triangle and the number of flags, the names (cut off with … when they don't fit), a chevron,
+// View, and Close with the 5.5 s timer as a ring around it. When it leaves, the pill shrinks back to the search bar's width and the bar returns.
+// When the timer runs out (not when Close or View is pressed), the flags row at the top shakes 1.5 s later, to show where the flags live.
+const PS_FLAG_TOAST_MS = 5500; // 20 Nov: a little longer (was 4.5 s)
+const PS_PILL_CSS = `@keyframes ps-pill-in{from{clip-path:inset(0 58px round 24px);opacity:.4}to{clip-path:inset(0 0 round 24px);opacity:1}}
+@keyframes ps-pill-out{from{clip-path:inset(0 0 round 24px);opacity:1}to{clip-path:inset(0 58px round 24px);opacity:0}}
+@keyframes ps-pill-txt{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes ps-pill-ring{from{stroke-dashoffset:0}to{stroke-dashoffset:88}}`;
+// Exit when the timer runs out (tweak "Flags toast exit"):
+//   org = the pill goes back into the bar and the flags row shakes 1.5 s later
+//   f1 Arc = the amber badge flies in an arc into the triangle in the third row; the number there pops
+//   f2 Arc + shake = the same flight; the number shakes
+//   f3 Straight = a quick straight flight; the number pops
+//   f4 Dot = the badge shrinks to an amber dot, arcs up, and lands with a ring; the number pops
+//   f5 = F1's flight + F4's ring on landing; the number pops
+// Without a visible target (the row is scrolled away, or a layout without the count), it falls back to org.
+const PS_TOAST_EXITS = {
+  f1: {
+    path: 'arc',
+    ms: 680,
+    land: 'pop'
+  },
+  f2: {
+    path: 'arc',
+    ms: 680,
+    land: 'shake'
+  },
+  f3: {
+    path: 'line',
+    ms: 420,
+    land: 'pop'
+  },
+  f4: {
+    path: 'arc',
+    ms: 760,
+    land: 'pop',
+    dot: true,
+    ring: true
+  },
+  f5: {
+    path: 'arc',
+    ms: 680,
+    land: 'pop',
+    ring: true
+  }
+}; // F5: F1's flight (the whole badge, in an arc) + F4's landing (a ring spreads from the triangle)
+function psFlyToFlags(badge, exitKey, onFail) {
+  const X = PS_TOAST_EXITS[exitKey];
+  if (!X || !badge || !badge.animate) return onFail();
+  const host = badge.closest('[role="status"]') && badge.closest('[role="status"]').offsetParent;
+  if (!host) return onFail();
+  const tri = host.querySelector('[data-flags-row] [data-flags-tri]'),
+    count = host.querySelector('[data-flags-row] [data-flags-count]');
+  if (!tri || !count) return onFail();
+  const H = host.getBoundingClientRect(),
+    k = host.offsetWidth ? H.width / host.offsetWidth : 1; // the phone may be drawn scaled
+  const T = tri.getBoundingClientRect(),
+    B = badge.getBoundingClientRect();
+  if (T.top < H.top + 30 || T.bottom > H.bottom - 90) return onFail(); // the row isn't on screen
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return onFail();
+  const fly = badge.cloneNode(true);
+  const bx = (B.left - H.left) / k,
+    by = (B.top - H.top) / k,
+    bw = B.width / k,
+    bh = B.height / k;
+  Object.assign(fly.style, {
+    position: 'absolute',
+    left: bx + 'px',
+    top: by + 'px',
+    width: bw + 'px',
+    height: bh + 'px',
+    margin: 0,
+    zIndex: 40,
+    pointerEvents: 'none',
+    boxSizing: 'border-box',
+    transformOrigin: 'center',
+    willChange: 'transform, opacity'
+  });
+  host.appendChild(fly);
+  const tx = (T.left + T.width / 2 - H.left) / k - (bx + bw / 2),
+    ty = (T.top + T.height / 2 - H.top) / k - (by + bh / 2);
+  const end = Math.max(0.18, T.width / k / bw); // land at the triangle's size
+  const frames = [];
+  if (X.dot) {
+    frames.push({
+      offset: 0,
+      transform: 'translate(0,0) scale(1)',
+      borderRadius: '16px',
+      opacity: 1
+    });
+    frames.push({
+      offset: 0.2,
+      transform: 'translate(0,0) scale(0.32)',
+      borderRadius: '50%',
+      opacity: 1,
+      color: 'transparent'
+    });
+  } else frames.push({
+    offset: 0,
+    transform: 'translate(0,0) scale(1)',
+    opacity: 1
+  });
+  if (X.path === 'arc') frames.push({
+    offset: X.dot ? 0.6 : 0.5,
+    transform: `translate(${tx * 0.35}px, ${ty * 0.62}px) scale(${X.dot ? 0.3 : 0.7})`,
+    opacity: 1,
+    ...(X.dot ? {
+      borderRadius: '50%',
+      color: 'transparent'
+    } : {})
+  });
+  frames.push({
+    offset: 1,
+    transform: `translate(${tx}px, ${ty}px) scale(${X.dot ? 0.18 : end})`,
+    opacity: 0.2,
+    ...(X.dot ? {
+      borderRadius: '50%',
+      color: 'transparent'
+    } : {})
+  });
+  const a = fly.animate(frames, {
+    duration: X.ms,
+    easing: X.path === 'arc' ? 'cubic-bezier(.45,.05,.55,.95)' : 'cubic-bezier(.55,0,.75,.3)',
+    fill: 'forwards'
+  });
+  a.onfinish = () => {
+    fly.remove();
+    if (X.ring) {
+      // a ring spreads from the triangle
+      const r = document.createElement('span'),
+        cx = (T.left + T.width / 2 - H.left) / k,
+        cy = (T.top + T.height / 2 - H.top) / k;
+      Object.assign(r.style, {
+        position: 'absolute',
+        left: cx - 14 + 'px',
+        top: cy - 14 + 'px',
+        width: '28px',
+        height: '28px',
+        borderRadius: '50%',
+        border: '2px solid #FF9F0A',
+        zIndex: 40,
+        pointerEvents: 'none'
+      });
+      host.appendChild(r);
+      r.animate([{
+        transform: 'scale(0.3)',
+        opacity: 0.9
+      }, {
+        transform: 'scale(1.5)',
+        opacity: 0
+      }], {
+        duration: 480,
+        easing: 'ease-out'
+      }).onfinish = () => r.remove();
+    }
+    if (X.land === 'shake') count.animate([{
+      transform: 'translateX(0)'
+    }, {
+      transform: 'translateX(-4px)'
+    }, {
+      transform: 'translateX(4px)'
+    }, {
+      transform: 'translateX(-3px)'
+    }, {
+      transform: 'translateX(2px)'
+    }, {
+      transform: 'translateX(0)'
+    }], {
+      duration: 420,
+      easing: 'ease-out'
+    });else count.animate([{
+      transform: 'scale(1)'
+    }, {
+      transform: 'scale(1.55)',
+      offset: 0.35
+    }, {
+      transform: 'scale(0.9)',
+      offset: 0.7
+    }, {
+      transform: 'scale(1)'
+    }], {
+      duration: 460,
+      easing: 'ease-out'
+    });
+    tri.animate([{
+      transform: 'scale(1)'
+    }, {
+      transform: 'scale(1.3)',
+      offset: 0.35
+    }, {
+      transform: 'scale(1)'
+    }], {
+      duration: 380,
+      easing: 'ease-out'
+    });
+  };
+}
+function PSFlagToast({
+  flags,
+  onClose,
+  onOpen,
+  onLeaving,
+  exit = 'org',
+  startAt = 0
+}) {
+  // startAt: ms already run (a replay of the last second)
+  const [out, setOut] = React.useState(false);
+  const badgeRef = React.useRef(null);
+  const leave = (then, why) => {
+    if (out) return;
+    setOut(true);
+    let fell = false;
+    if (why === 'timer' && exit !== 'org') psFlyToFlags(badgeRef.current, exit, () => {
+      fell = true;
+    });else fell = true;
+    onLeaving && onLeaving(why, !fell); // second argument: the badge flew to the row (so the page doesn't shake it again)
+    setTimeout(then, 280);
+  };
+  React.useEffect(() => {
+    const id = setTimeout(() => leave(onClose, 'timer'), Math.max(0, PS_FLAG_TOAST_MS - startAt));
+    return () => clearTimeout(id);
+  }, []);
+  const amber = '#FF9F0A',
+    n = flags.length;
+  return /*#__PURE__*/React.createElement("div", {
+    role: "status",
+    onClick: () => leave(onOpen, 'open'),
+    style: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      bottom: 26,
+      height: 48,
+      zIndex: 32,
+      borderRadius: 24,
+      cursor: 'pointer',
+      background: 'rgba(28,28,30,0.95)',
+      boxShadow: '0 2px 8px rgba(15,15,20,0.14), 0 12px 30px rgba(15,15,20,0.22)',
+      color: '#fff',
+      fontFamily: TOKENS.font,
+      display: 'flex',
+      alignItems: 'center',
+      gap: 8,
+      padding: '0 4px 0 8px',
+      boxSizing: 'border-box',
+      animation: out ? 'ps-pill-out .28s cubic-bezier(.4,0,.6,1) forwards' : 'ps-pill-in .42s cubic-bezier(.2,.9,.3,1) both'
+    }
+  }, /*#__PURE__*/React.createElement("style", null, PS_PILL_CSS), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0,
+      display: 'flex',
+      alignItems: 'center',
+      gap: 10,
+      animation: out ? 'none' : 'ps-pill-txt .3s ease-out .12s both',
+      opacity: out ? 0 : undefined,
+      transition: 'opacity .12s'
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    ref: badgeRef,
+    title: n + (n === 1 ? ' flag' : ' flags'),
+    style: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 5,
+      height: 32,
+      padding: '0 11px 0 9px',
+      borderRadius: 16,
+      background: amber,
+      color: '#1C1C1E',
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("svg", {
+    width: "15",
+    height: "13",
+    viewBox: "0 0 24 22",
+    fill: "none"
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M10.3 2.6a2 2 0 0 1 3.4 0l8.7 15.1A2 2 0 0 1 20.7 21H3.3a2 2 0 0 1-1.7-3.3L10.3 2.6z",
+    fill: "#1C1C1E"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M12 8.5v5",
+    stroke: amber,
+    strokeWidth: "2.4",
+    strokeLinecap: "round"
+  }), /*#__PURE__*/React.createElement("circle", {
+    cx: "12",
+    cy: "17",
+    r: "1.3",
+    fill: amber
+  })), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 15,
+      fontWeight: 800,
+      fontVariantNumeric: 'tabular-nums',
+      lineHeight: 1
+    }
+  }, n)), /*#__PURE__*/React.createElement("span", {
+    style: {
+      flex: 1,
+      minWidth: 0,
+      fontSize: 14.5,
+      fontWeight: 600,
+      color: 'rgba(255,255,255,0.92)',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap'
+    }
+  }, flags.join(' \u00b7 ')), /*#__PURE__*/React.createElement("svg", {
+    width: "8",
+    height: "13",
+    viewBox: "0 0 8 13",
+    style: {
+      flexShrink: 0,
+      marginRight: 2
+    }
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M1.5 1.5l5 5-5 5",
+    stroke: "rgba(255,255,255,0.55)",
+    strokeWidth: "2",
+    fill: "none",
+    strokeLinecap: "round",
+    strokeLinejoin: "round"
+  })), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "aria-label": "Close",
+    onClick: e => {
+      e.stopPropagation();
+      leave(onClose, 'close');
+    },
+    style: {
+      position: 'relative',
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      border: 'none',
+      background: 'rgba(255,255,255,0.10)',
+      cursor: 'pointer',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("svg", {
+    width: "40",
+    height: "40",
+    viewBox: "0 0 40 40",
+    style: {
+      position: 'absolute',
+      inset: 0,
+      transform: 'rotate(-90deg)'
+    }
+  }, /*#__PURE__*/React.createElement("circle", {
+    cx: "20",
+    cy: "20",
+    r: "14",
+    fill: "none",
+    stroke: amber,
+    strokeWidth: "2.2",
+    strokeLinecap: "round",
+    strokeDasharray: "88",
+    style: {
+      animation: `ps-pill-ring ${PS_FLAG_TOAST_MS}ms linear -${startAt}ms forwards`
+    }
+  })), /*#__PURE__*/React.createElement("svg", {
+    width: "11",
+    height: "11",
+    viewBox: "0 0 12 12"
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M2.5 2.5l7 7M9.5 2.5l-7 7",
+    stroke: "#fff",
+    strokeWidth: "1.9",
+    strokeLinecap: "round"
+  })))));
+}
 function PSBar({
   onBack,
   onSearch,
@@ -38398,8 +38775,10 @@ function PSBar({
   collapsed,
   mode,
   onChangeMode,
-  onRenew
+  onRenew,
+  away
 }) {
+  // away: the flags toast has taken the bar's place
   const filled = !!searchParam;
   const [modeMenu, setModeMenu] = React.useState(false);
   const [spinning, setSpinning] = React.useState(false);
@@ -38447,7 +38826,10 @@ function PSBar({
       justifyContent: 'center',
       gap: collapsed ? 0 : 10,
       padding: '0 16px',
-      transition: `bottom 0.44s ${ease}, gap 0.44s ${ease}`
+      opacity: away ? 0 : 1,
+      transform: away ? 'scale(0.96)' : 'none',
+      pointerEvents: away ? 'none' : undefined,
+      transition: `bottom 0.44s ${ease}, gap 0.44s ${ease}, opacity ${away ? '0.16s ease-out' : '0.24s ease-out 0.08s'}, transform 0.3s ${ease}`
     }
   }, circle(/*#__PURE__*/React.createElement("svg", {
     width: "20",
@@ -38992,9 +39374,13 @@ function psGenerateResult(seed) {
   // 50% chance each of being empty so the empty-card state is reachable.
   const PS_CONDS = ['New', 'Like New', 'Very Good', 'Good', 'Acceptable'];
   const psGenSku = () => `AH-${psRandOf(['NEW', 'LN', 'VG', 'GD'])}-${psRandI(2019, 2024)}-${String.fromCharCode(65 + psRandI(0, 25))}${psRandI(1, 9)}`;
-  const listings = Math.random() < 0.5 ? [] : Array.from({
-    length: psRandI(1, 5)
-  }, () => {
+  // New item menu (Playground, 25 Nov 2026): Past sales on/off, Stock on/off, and Single price / Multi price. Random: a random mix.
+  const niC = psNewItemCfg(),
+    niRand = niC.random !== false;
+  const hasStock = niRand ? Math.random() < 0.5 : niC.stock !== false;
+  const multiPrice = hasStock && (niRand ? Math.random() < 0.3 : !!niC.multi);
+  const hasSales = niRand ? Math.random() < 0.5 : niC.sales !== false;
+  const mkListing = () => {
     const cp = psRandF(8, 30);
     return {
       sku: psGenSku(),
@@ -39005,8 +39391,15 @@ function psGenerateResult(seed) {
       minPrice: psRandF(Math.max(4, cp - 6), cp - 0.5),
       maxPrice: Math.random() < 0.5 ? psRandF(cp + 1, cp + 8) : undefined
     };
-  });
-  const pastSales = Math.random() < 0.5 ? [] : Array.from({
+  };
+  const listings = !hasStock ? [] : Array.from({
+    length: multiPrice ? psRandI(2, 3) : psRandI(1, 3)
+  }, mkListing);
+  if (hasStock && !multiPrice) listings.forEach(L => {
+    L.channel = listings[0].channel;
+    L.condition = listings[0].condition;
+  }); // single price: every SKU is the same offer
+  const pastSales = !hasSales ? [] : Array.from({
     length: psRandI(1, 6)
   }, () => {
     const sp = psRandF(8, 30);
@@ -39019,6 +39412,33 @@ function psGenerateResult(seed) {
       minPrice: psRandF(Math.max(4, sp - 6), sp - 0.5),
       maxPrice: Math.random() < 0.5 ? psRandF(sp + 1, sp + 8) : undefined
     };
+  });
+
+  // Your own offer (25 Nov 2026): when you have stock, your first listing's price is one of the visible offers in its column
+  // (F/M by channel, N/U by condition), marked with a blue underline like Amazon's orange one. It is known only when the history request returns.
+  // Multi price: each SKU has its own price and its own underline (2–3 underlines). Single price: one underline, every SKU at that price.
+  const priced = multiPrice ? listings : listings.slice(0, 1);
+  priced.forEach(L => {
+    const col = offers.find(c => c.k === (L.channel === 'FBA' ? 'F' : 'M') + (L.condition === 'New' ? 'N' : 'U'));
+    const taken = new Set((col.marks || []).map(m => m.idx)),
+      cand = [0, 1, 2].filter(i => i < col.rows.length && !taken.has(i));
+    if (!cand.length) return;
+    const idx = psRandOf(cand),
+      cp = col.rows[idx];
+    L.currentPrice = cp;
+    L.minPrice = psRandF(Math.max(4, cp - 6), cp - 0.5);
+    if (L.maxPrice != null) L.maxPrice = psRandF(cp + 1, cp + 8);
+    col.marks = [...(col.marks || []), {
+      idx,
+      color: '#0A84FF',
+      underline: true,
+      mine: true
+    }];
+  });
+  if (!multiPrice) listings.forEach(L => {
+    L.currentPrice = listings[0].currentPrice;
+    L.minPrice = listings[0].minPrice;
+    L.maxPrice = listings[0].maxPrice;
   });
   return {
     title,
@@ -39980,6 +40400,37 @@ function PSZBuyback({
 }
 // Buy Box Range as two half-width tiles
 const PSZ_LAB_NUDGE = -1; // label centred on the value's height
+// Buy Box range looks (tweak "Buy Box range"): tint = the part left of the dot in a light tint of the card's colour; dot = size; accent = dot in the card's colour (else black)
+const PSZ_BB_RANGE = {
+  org: {},
+  b1: {
+    tint: true,
+    dot: 12
+  },
+  b2: {
+    tint: true,
+    dot: 12,
+    accent: true
+  },
+  b3: {
+    tint: true,
+    dot: 10
+  },
+  b4: {
+    tint: true,
+    dot: 10,
+    accent: true
+  },
+  b5: {
+    tint: true,
+    dot: 14
+  },
+  b6: {
+    tint: true,
+    dot: 14,
+    accent: true
+  }
+};
 function PSZBBTiles({
   buyBox,
   corner,
@@ -40044,26 +40495,60 @@ function PSZBBTiles({
         ...valSt,
         marginTop: 7
       }
-    }, pszM(b.current))), /*#__PURE__*/React.createElement("div", {
-      style: {
-        marginTop: 7,
-        position: 'relative',
-        height: 5,
-        borderRadius: 3,
-        background: 'rgba(118,118,128,0.16)'
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        position: 'absolute',
-        top: -3.5,
-        left: `calc(${pos * 100}% - 6px)`,
-        width: 12,
-        height: 12,
-        borderRadius: '50%',
-        background: TOKENS.text,
-        boxShadow: '0 0 0 2.5px #fff'
-      }
-    })), /*#__PURE__*/React.createElement("div", {
+    }, pszM(b.current))), (() => {
+      // tweak "Buy Box range": Org (grey line, black dot with a white ring) or B1–B6 (the part left of the dot is a light tint of the card's colour, no ring)
+      const V = PSZ_BB_RANGE.b1; // final on 20 Nov 2026: B1 (light tint left of the dot, black 12 dot, no ring); the tweak was removed, the other looks stay in PSZ_BB_RANGE
+      if (!V.tint) return /*#__PURE__*/React.createElement("div", {
+        style: {
+          marginTop: 7,
+          position: 'relative',
+          height: 5,
+          borderRadius: 3,
+          background: 'rgba(118,118,128,0.16)'
+        }
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          position: 'absolute',
+          top: -3.5,
+          left: `calc(${pos * 100}% - 6px)`,
+          width: 12,
+          height: 12,
+          borderRadius: '50%',
+          background: TOKENS.text,
+          boxShadow: '0 0 0 2.5px #fff'
+        }
+      }));
+      const d = V.dot;
+      return /*#__PURE__*/React.createElement("div", {
+        style: {
+          marginTop: 7,
+          position: 'relative',
+          height: 5,
+          borderRadius: 3,
+          background: 'rgba(118,118,128,0.16)'
+        }
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: `${pos * 100}%`,
+          borderRadius: 3,
+          background: color + '4D' /* the card's colour at 30% */
+        }
+      }), /*#__PURE__*/React.createElement("span", {
+        style: {
+          position: 'absolute',
+          top: (5 - d) / 2,
+          left: `calc(${pos * 100}% - ${d / 2}px)`,
+          width: d,
+          height: d,
+          borderRadius: '50%',
+          background: V.accent ? color : TOKENS.text
+        }
+      }));
+    })(), /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: 11,
         display: 'flex',
@@ -41387,7 +41872,14 @@ function PSZLower({
       alignItems: 'center',
       gap: 9
     }
-  }, pszChapter('Yours', 'This ASIN'), /*#__PURE__*/React.createElement(window.PSTVDotsAt, {
+  }, pszChapter('Yours', 'This ASIN'), window.__bzTweaks && window.__bzTweaks.proScanTop === 'v3' && (window.__bzTweaks.proScanLayout || 'orig') !== 'orig' && window.PSTVHistTags ? /*#__PURE__*/React.createElement(window.PSTVHistTags, {
+    r: result,
+    st: histState,
+    style: {
+      marginLeft: -21,
+      marginTop: 3
+    }
+  }) : /*#__PURE__*/React.createElement(window.PSTVDotsAt, {
     r: result,
     st: histState,
     size: 7,
@@ -41486,9 +41978,10 @@ function ProScanPage({
   initialResult,
   layoutOpts: layoutOptsIn,
   initialNf,
-  nfStyle: nfStyleIn
+  nfStyle: nfStyleIn,
+  toastV
 }) {
-  // initialNf / nfStyle: the not-found sketch
+  // toastV: the flags-toast sketch picks the toast design // initialNf / nfStyle: the not-found sketch
   // no layoutOpts given (the Main app): use V3's when the "Top design" tweak is on New version
   const tw = window.__bzTweaks || {};
   const layoutOpts = layoutOptsIn || (tw.proScanTop === 'a11' || tw.proScanTop === 'v3' ? PSZ_APP_LAYOUT : undefined); // layoutOpts: extra top-design options (used by the Pro Scan Expanded page's "New" column)
@@ -41552,7 +42045,7 @@ function ProScanPage({
   const [allOffersOpen, setAllOffersOpen] = React.useState(false);
   const [offSetOpen, setOffSetOpen] = React.useState(false); // V3: Offers settings
   const [salesOpen, setSalesOpen] = React.useState(false); // V3: Recent sales
-  const [trigBg] = window.useBzPref ? window.useBzPref('trigBg', 'none') : ['none'];
+  const trigBg = 'solid'; // trigger row background: Solid, final on 20 Nov 2026 (the picker in the Triggers sheet was removed; None / Light stay in the code)
   // Camera scan view (full-screen sub-page, opened from the camera button).
   const [cameraOpen, setCameraOpen] = React.useState(camStart);
   // Active search mode (Live / Cloud / Local DB) — persisted, shown in the bar.
@@ -41643,6 +42136,44 @@ function ProScanPage({
   // (pro-scan-top-versions.jsx). Off, or when that file isn't loaded → the current top + bottom bar.
   const a11 = !!(window.__bzTweaks && (window.__bzTweaks.proScanTop === 'a11' || window.__bzTweaks.proScanTop === 'v3') && window.PSTVRound4 && window.PSTV_APP_TOP);
   const v3 = !layoutOptsIn && !!(window.__bzTweaks && window.__bzTweaks.proScanTop === 'v3'); // Versions: V3
+  // flags toast: shown for each new item that has a raised flag (not for a not-found result)
+  const [flagToast, setFlagToast] = React.useState(null);
+  const [toastLeaving, setToastLeaving] = React.useState(false);
+  React.useEffect(() => {
+    if (flagToast) setToastLeaving(false);
+  }, [flagToast]);
+  // timer ran out: shake the flags row at the top (the third row beside the cover), so the eye goes to where the flags are
+  const shakeFlagsRow = () => {
+    const root = scrollRef.current,
+      row = root && root.querySelector('[data-flags-row]');
+    if (!row || !row.animate) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    row.animate([{
+      transform: 'translateX(0)'
+    }, {
+      transform: 'translateX(-7px)'
+    }, {
+      transform: 'translateX(6px)'
+    }, {
+      transform: 'translateX(-4px)'
+    }, {
+      transform: 'translateX(3px)'
+    }, {
+      transform: 'translateX(-1px)'
+    }, {
+      transform: 'translateX(0)'
+    }], {
+      duration: 520,
+      easing: 'ease-out'
+    });
+  };
+  React.useEffect(() => {
+    const fl = v3 && result && !nf && result.verdict ? result.verdict.flags || [] : [];
+    setFlagToast(fl.length ? {
+      key: Date.now(),
+      flags: fl
+    } : null);
+  }, [result, nf]);
   const openCam = () => {
     let r = result;
     if (!r) {
@@ -41695,8 +42226,11 @@ function ProScanPage({
     // tweak: where the sold / in-stock dots sit
     topLay: window.__bzTweaks && window.__bzTweaks.proScanLayout || 'orig',
     // tweak "Top layout": orig · a1 · a2 · a3
-    titleBg: window.__bzTweaks && window.__bzTweaks.titleBg || 'none',
-    // tweak "Title background" (A6)
+    // A6, final on 20 Nov 2026 (the tweaks were removed): title background Trigger, flagged row Light, no-flag row Current, row layout Together
+    titleBg: 'trigger',
+    flagTint: 'light',
+    noFlagTint: 'current',
+    flagsRowAlign: 'together',
     openYours: () => {
       // A3: the ASIN + history row scrolls the page down to the Yours section
       const sc = scrollRef.current,
@@ -42099,8 +42633,28 @@ function ProScanPage({
     collapsed: barCollapsed,
     mode: searchMode,
     onChangeMode: changeSearchMode,
-    onRenew: renewSearch
-  }), v3 && window.BzFinalSheet ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(window.BzFinalSheet, {
+    onRenew: renewSearch,
+    away: !!flagToast && !toastLeaving && !toastV
+  }), flagToast && (() => {
+    const T = toastV && window.FTVToast ? window.FTVToast : PSFlagToast;
+    return /*#__PURE__*/React.createElement(T, {
+      key: flagToast.key,
+      v: toastV,
+      flags: flagToast.flags,
+      exit: "f5" /* final on 20 Nov 2026: F5 (the tweak was removed; the other exits stay in PS_TOAST_EXITS) */,
+      startAt: flagToast.startAt || 0,
+      onLeaving: (why, flew) => {
+        setToastLeaving(true);
+        if (why === 'timer' && !flew) setTimeout(shakeFlagsRow, 1500);
+      } /* the shake comes 1.5 s after the pill has gone back into the bar */,
+      onClose: () => setFlagToast(null),
+      onOpen: () => {
+        setFlagToast(null);
+        setResultsFocus(v3 ? 'onlyChecks' : 'checks');
+        setResultsOpen(true);
+      }
+    });
+  })(), v3 && window.BzFinalSheet ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(window.BzFinalSheet, {
     id: "product",
     open: detailsOpen && !!result,
     r: result,
@@ -42977,7 +43531,7 @@ function PSCameraCard({
   const found = ph.k !== 'scan';
   const camLoad = ph.k === 'load';
   const lm = SEARCH_MODES[src] || SEARCH_MODES.cl;
-  let cs = window.__bzTweaks && window.__bzTweaks.camStats || 'bar'; // Bar is the default (also on the phone test, which has no Tweaks)
+  let cs = 'bar'; // Camera stats: Bar, final on 20 Nov 2026 (the tweak was removed; the Original look stays in the code)
   if (cs !== 'glass') cs = 'bar'; // 17 Nov 2026: two versions left — Original (glass) and Bar (default); Solid, White and Color were dropped
   return /*#__PURE__*/React.createElement("div", {
     style: {
@@ -43865,7 +44419,7 @@ function PSCamPage({
   });
   const [offSetOpen, setOffSetOpen] = React.useState(false); // V3: Offers settings
   const [salesOpen, setSalesOpen] = React.useState(false); // V3: Recent sales
-  const [trigBg] = window.useBzPref ? window.useBzPref('trigBg', 'none') : ['none'];
+  const trigBg = 'solid'; // trigger row background: Solid, final on 20 Nov 2026 (the picker in the Triggers sheet was removed; None / Light stay in the code)
   const loading = camPh.k === 'load';
   // search mode (Live / Cloud / Local database): a floating button at the bottom, opposite Back
   const [srcMode, setSrcModeRaw] = React.useState(psGetSearchMode);
@@ -44168,6 +44722,7 @@ function PSCamPage({
     foot: camV3 ? 'v3' : 'amz',
     footCenter: "center",
     r24: true,
+    hist: histState,
     onSettings: () => setOffSetOpen(true),
     onSales: () => setSalesOpen(true)
   }))), /*#__PURE__*/React.createElement(BZ_GD_CTX.Provider, {
@@ -48777,17 +49332,155 @@ function PSTVTop({
 // the card, with a thin always-visible scroll indicator on the right edge —
 // no drag knob. Header MU/FU/FN/MN · footer Used BB / New BB / Amazon.
 // V3 offers footer: a chosen detail on the left (Offers settings), two icon buttons on the right — settings and full screen (All offers)
+// Your price while the history request is out (tweak "Yours while loading", 25 Nov 2026). Each fits the space of a price (about 36pt).
+//   shimmer = a grey bar that pulses · wave = a bar with a light band sweeping across · dots = three small blue dots hopping in turn
+//   ring = a tiny blue spinner · digits = a price whose digits roll like a slot machine, in light grey
+const PSTV_WAIT_CSS = `@keyframes pstvWave{from{background-position:120% 0}to{background-position:-20% 0}}
+@keyframes pstvHop{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(var(--lift,-3px));opacity:1}}
+@keyframes pstvSpin{to{transform:rotate(360deg)}}
+@keyframes pstvFade{0%,60%,100%{opacity:.25}30%{opacity:1}}
+@keyframes pstvTint{0%,60%,100%{background:#C7C7CC}30%{background:#0A84FF}}`;
+// "Loading dots" versions (25 Nov 2026): size, colour, gap, motion (hop = up and down with a fade · fade = in place · tint = grey dots, each turns blue in turn), lift in pt
+const PSTV_DOTS = {
+  d1: {
+    s: 4.5,
+    c: '#0A84FF',
+    gap: 3,
+    m: 'hop',
+    lift: 3
+  },
+  // the first version
+  d2: {
+    s: 3.5,
+    c: '#0A84FF',
+    gap: 3,
+    m: 'hop',
+    lift: 2.5
+  },
+  // smaller
+  d3: {
+    s: 3,
+    c: '#8E8E93',
+    gap: 3.5,
+    m: 'fade'
+  },
+  // tiny, in place (grey since 25 Nov 2026, like the prices; was blue)
+  d4: {
+    s: 3.5,
+    c: '#AEAEB2',
+    gap: 3,
+    m: 'hop',
+    lift: 2.5
+  },
+  // grey, quieter
+  d5: {
+    s: 3.5,
+    gap: 3,
+    m: 'tint'
+  },
+  // grey, each turns blue in turn
+  d6: {
+    s: 3,
+    c: ['#9CCBFF', '#4BA3FF', '#0A84FF'],
+    gap: 3,
+    m: 'hop',
+    lift: 2
+  } // three blues, light to dark
+};
+function PSTVYoursWait({
+  v
+}) {
+  const [n, setN] = React.useState(7.42);
+  React.useEffect(() => {
+    if (v !== 'digits') return;
+    const id = setInterval(() => setN(4 + Math.random() * 26), 90);
+    return () => clearInterval(id);
+  }, [v]);
+  const box = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    marginLeft: 2,
+    height: 14
+  };
+  if (v === 'wave') return /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...box,
+      width: 36,
+      height: 10,
+      borderRadius: 5,
+      background: 'linear-gradient(90deg, rgba(118,118,128,0.14) 30%, rgba(10,132,255,0.28) 50%, rgba(118,118,128,0.14) 70%)',
+      backgroundSize: '220% 100%',
+      animation: 'pstvWave 1.3s linear infinite'
+    }
+  }, /*#__PURE__*/React.createElement("style", null, PSTV_WAIT_CSS));
+  if (v === 'dots') {
+    const D = PSTV_DOTS.d3; // final on 25 Nov 2026: D3, tiny blue dots fading in place (the tweak was removed; the other versions stay in PSTV_DOTS)
+    return /*#__PURE__*/React.createElement("span", {
+      style: {
+        ...box,
+        gap: D.gap,
+        paddingLeft: 2
+      }
+    }, /*#__PURE__*/React.createElement("style", null, PSTV_WAIT_CSS), [0, 1, 2].map(i => /*#__PURE__*/React.createElement("span", {
+      key: i,
+      style: {
+        width: D.s,
+        height: D.s,
+        borderRadius: '50%',
+        '--lift': -(D.lift || 3) + 'px',
+        background: D.m === 'tint' ? '#C7C7CC' : Array.isArray(D.c) ? D.c[i] : D.c,
+        animation: `${D.m === 'fade' ? 'pstvFade' : D.m === 'tint' ? 'pstvTint' : 'pstvHop'} 1s ease-in-out ${i * 0.15}s infinite`
+      }
+    })));
+  }
+  if (v === 'ring') return /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...box,
+      paddingLeft: 1
+    }
+  }, /*#__PURE__*/React.createElement("style", null, PSTV_WAIT_CSS), /*#__PURE__*/React.createElement("span", {
+    style: {
+      width: 11,
+      height: 11,
+      borderRadius: '50%',
+      boxSizing: 'border-box',
+      border: '1.8px solid rgba(10,132,255,0.2)',
+      borderTopColor: '#0A84FF',
+      animation: 'pstvSpin .8s linear infinite'
+    }
+  }));
+  if (v === 'digits') return /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 12.5,
+      fontWeight: 500,
+      color: '#C7C7CC',
+      marginLeft: 1,
+      fontVariantNumeric: 'tabular-nums'
+    }
+  }, "$", n.toFixed(2));
+  return /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...box,
+      width: 34,
+      height: 10,
+      borderRadius: 5,
+      background: 'rgba(118,118,128,0.18)',
+      animation: 'pstvHint 1.2s ease-in-out infinite'
+    }
+  }); // shimmer
+}
 function PSTVOffersFootV3({
   result,
   onMore,
   onSettings,
-  onSales
+  onSales,
+  hist
 }) {
   const T = window.TOKENS;
   const [left] = window.useBzPref ? window.useBzPref(PSTV_OFF_LEFT_KEY, PSTV_OFF_LEFT_DEF) : [PSTV_OFF_LEFT_DEF];
   const sales = left === 'sales' ? pstvRecentSales(result) : [];
   const fn = result.offers.find(c => c.k === 'FN');
-  const amzOn = fn && (fn.marks || []).find(m => m.underline);
+  const amzOn = fn && (fn.marks || []).find(m => m.underline && !m.mine);
   const amzC = typeof LSERIES !== 'undefined' ? LSERIES.amz.color : '#F0A23A';
   const total = result.offers.reduce((s, c) => s + (c.n || 0), 0);
   const gray = {
@@ -48797,28 +49490,89 @@ function PSTVOffersFootV3({
     fontVariantNumeric: 'tabular-nums',
     whiteSpace: 'nowrap'
   };
-  const leftEl = left === 'amz' ? amzOn ? /*#__PURE__*/React.createElement("span", {
+  // "Amazon and yours" (25 Nov 2026): label + price for Amazon, and for your own offer when you have it in stock.
+  //   only Amazon → the long label "Amazon"; both → the short labels "AMZ" and "Yours" so both prices fit.
+  //   Your price comes with the history request (with the stock count). Until then: tweak "Yours while loading" (Shimmer · Dash · Hidden).
+  //   A missing price: tweak "Missing price" (Dash = a grey label and "–" · Nothing = a grey label alone). Never "N/A".
+  const tw = window.__bzTweaks || {},
+    loadMode = 'dots',
+    missMode = 'dash'; // Yours while loading: Dots, final on 25 Nov 2026 (shimmer, wave, ring, digits, dash, hidden stay in the code); which dots: tweak "Loading dots" // Missing price: Dash, final on 25 Nov 2026 (the tweak was removed; 'none' stays in the code)
+  const amzV = amzOn && fn.rows ? parseFloat(fn.rows[amzOn.idx]) : NaN;
+  const mine = [];
+  result.offers.forEach(c => (c.marks || []).forEach(m => {
+    if (m.mine) mine.push(parseFloat(c.rows[m.idx]));
+  }));
+  const yoursV = mine.length ? Math.min(...mine) : NaN,
+    yoursN = mine.length;
+  // several of your offers underlined (Multi price): tweak "Several of yours" — Count "Yours ×2" · Plus "Yours $6.36+" (lowest) · Both "Yours ×2 $6.36"
+  const multiMode = 'count'; // final on 25 Nov 2026: "Yours ×2" (the tweak was removed; plus / both stay in the code)
+  const pend = hist === 'pending';
+  const showYours = pend ? loadMode !== 'hidden' : !isNaN(yoursV);
+  const YC = '#0A84FF',
+    MISS = '#AEAEB2';
+  const item = (label, c, v, st, n) => /*#__PURE__*/React.createElement("span", {
+    key: label,
     style: {
       display: 'inline-flex',
       alignItems: 'center',
-      gap: 5
+      gap: 5,
+      whiteSpace: 'nowrap',
+      fontVariantNumeric: 'tabular-nums'
     }
   }, /*#__PURE__*/React.createElement("span", {
     style: {
-      width: 5,
-      height: 5,
-      borderRadius: '50%',
-      background: amzC
-    }
-  }), /*#__PURE__*/React.createElement("span", {
-    style: {
       fontSize: 12.5,
       fontWeight: 600,
-      color: amzC
+      color: st === 'miss' ? MISS : c
     }
-  }, "Amazon")) : /*#__PURE__*/React.createElement("span", {
-    style: gray
-  }, "No Amazon offer") : left === 'asin' ? /*#__PURE__*/React.createElement("span", {
+  }, label), st === 'ok' ? n > 1 ? /*#__PURE__*/React.createElement(React.Fragment, null, multiMode !== 'plus' && /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 16,
+      fontWeight: 500,
+      color: '#8E8E93',
+      marginLeft: 1
+    }
+  }, "\xD7", n), multiMode !== 'count' && /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 16,
+      fontWeight: 500,
+      color: '#8E8E93',
+      marginLeft: 1
+    }
+  }, "$", v.toFixed(2), multiMode === 'plus' ? '+' : '')) : /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 16,
+      fontWeight: 500,
+      color: '#8E8E93',
+      marginLeft: 1
+    }
+  }, "$", v.toFixed(2)) : st === 'wait' ? loadMode === 'dash' ? /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 16,
+      fontWeight: 500,
+      color: MISS,
+      marginLeft: 1
+    }
+  }, "\u2013") : /*#__PURE__*/React.createElement(PSTVYoursWait, {
+    v: loadMode
+  }) : missMode === 'dash' ? /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 16,
+      fontWeight: 500,
+      color: MISS,
+      marginLeft: 1
+    }
+  }, "\u2013") : null);
+  const amzEl = item(showYours ? 'AMZ' : 'Amazon', amzC, amzV, isNaN(amzV) ? 'miss' : 'ok');
+  const yoursEl = showYours ? item('Yours', YC, yoursV, pend ? 'wait' : 'ok', yoursN) : null;
+  const leftEl = left === 'amz' ? /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 14,
+      minWidth: 0
+    }
+  }, amzEl, yoursEl) : left === 'asin' ? /*#__PURE__*/React.createElement("span", {
     style: gray
   }, result.asin) : left === 'sales' ? /*#__PURE__*/React.createElement("span", {
     className: "pstv-tap",
@@ -48865,10 +49619,9 @@ function PSTVOffersFootV3({
   })));
 }
 // Offers settings (V3): a list of settings; each opens its own sub-page with the choices
-// default is "Recent sales" for testing (will go back to the Amazon label); new key so the test default shows for everyone
-const PSTV_OFF_LEFT = [['sales', 'Recent sales', 'Sales we spotted, with an estimated price'], ['amz', 'Amazon label', 'When Amazon has an offer'], ['asin', 'ASIN'], ['none', 'Nothing']];
-const PSTV_OFF_LEFT_KEY = 'offersLeft2',
-  PSTV_OFF_LEFT_DEF = 'sales';
+const PSTV_OFF_LEFT = [['amz', 'Amazon and yours', 'Amazon\'s price, and yours when you have it in stock'], ['sales', 'Recent sales', 'Sales we spotted, with an estimated price'], ['asin', 'ASIN'], ['none', 'Nothing']];
+const PSTV_OFF_LEFT_KEY = 'offersLeft3',
+  PSTV_OFF_LEFT_DEF = 'amz'; // 25 Nov 2026: back to the Amazon label (now Amazon and yours) as the default; new key so it reaches everyone
 
 // ── Recent sales (estimates): spotted from sales-rank and offer changes; never the full list ──
 // made-up but stable per item: none for Sold Days 0, sometimes none spotted, never more than Sold Days
@@ -49326,13 +50079,18 @@ function PSTVOffersScroll({
   footCenter,
   r24,
   onSettings,
-  onSales
+  onSales,
+  hist
 }) {
   const T = window.TOKENS;
   const {
-    offers,
     summary
   } = result;
+  // your own price's blue underline shows only once the history request has returned (same moment as the stock count)
+  const offers = hist === 'pending' ? result.offers.map(c => ({
+    ...c,
+    marks: (c.marks || []).filter(m => !m.mine)
+  })) : result.offers;
   const n = Math.min(10, offers.reduce((m, c) => Math.max(m, c.rows.length), 0));
   const [rowsPref] = window.useBzPref ? window.useBzPref('offersRows', '3') : ['3'];
   const VISIBLE = foot === 'v3' ? parseInt(rowsPref, 10) || 3 : 4;
@@ -49469,6 +50227,7 @@ function PSTVOffersScroll({
     }
   }), foot === 'v3' ? /*#__PURE__*/React.createElement(PSTVOffersFootV3, {
     result: result,
+    hist: hist,
     onMore: onMore,
     onSettings: onSettings,
     onSales: onSales
@@ -49476,7 +50235,7 @@ function PSTVOffersScroll({
     // footer for layouts that show New BB / Used BB right under the table: a legend dot for Amazon's offer on the left
     // (only when Amazon has an offer in the FN column), "More offers" on the right
     const fn = offers.find(c => c.k === 'FN');
-    const amz = fn && (fn.marks || []).find(m => m.underline);
+    const amz = fn && (fn.marks || []).find(m => m.underline && !m.mine);
     return /*#__PURE__*/React.createElement("div", {
       style: footCenter ? {
         display: 'flex',
@@ -52068,44 +52827,206 @@ function PSTVAsin({
 // ════ 13.x — the two history badges after the title (sold before · previous
 // orders); hidden at 0, tap opens the matching list. 13.1 solid circles;
 // 87–91 are other looks in the same spot.
-const pstvSoldIco = (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
-  width: sz,
-  height: sz,
-  viewBox: "0 0 24 24",
-  fill: "none",
-  stroke: c,
-  strokeWidth: "2.6",
-  strokeLinecap: "round",
-  strokeLinejoin: "round",
-  style: {
-    flexShrink: 0
-  }
-}, /*#__PURE__*/React.createElement("path", {
-  d: "M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"
-}), /*#__PURE__*/React.createElement("circle", {
-  cx: "7.5",
-  cy: "7.5",
-  r: "1.3",
-  fill: c,
-  stroke: "none"
-}));
-const pstvBoxIco = (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
-  width: sz,
-  height: sz,
-  viewBox: "0 0 24 24",
-  fill: "none",
-  stroke: c,
-  strokeWidth: "2.6",
-  strokeLinecap: "round",
-  strokeLinejoin: "round",
-  style: {
-    flexShrink: 0
-  }
-}, /*#__PURE__*/React.createElement("path", {
-  d: "M21 8l-9-5-9 5v8l9 5 9-5V8z"
-}), /*#__PURE__*/React.createElement("path", {
-  d: "M3 8l9 5 9-5M12 13v8"
-}));
+// History icons (Playground tweaks "Sales icon" / "Stock icon", 25 Nov 2026). Tag and Box are the originals.
+const PSTV_SALES_ICONS = {
+  tag: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.6",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"
+  }), /*#__PURE__*/React.createElement("circle", {
+    cx: "7.5",
+    cy: "7.5",
+    r: "1.3",
+    fill: c,
+    stroke: "none"
+  })),
+  bag: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.4",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M9 3.5h6l-1.6 3.2h-2.8z"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M10.6 6.7C6.8 8.4 4.5 12.2 4.5 15.6c0 3.3 2.6 5 7.5 5s7.5-1.7 7.5-5c0-3.4-2.3-7.2-6.1-8.9"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M14 11.6c-.4-.6-1.1-.9-1.9-.9-1.1 0-1.9.6-1.9 1.4 0 1.9 3.9 1 3.9 2.9 0 .8-.9 1.4-2 1.4-.9 0-1.6-.4-2-1M12 9.6v.9M12 16.4v.9",
+    strokeWidth: "1.9"
+  })),
+  bank: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.4",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M3 9.5L12 4l9 5.5z"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M5.5 10v7.5M10 10v7.5M14 10v7.5M18.5 10v7.5M3 20.5h18"
+  })),
+  coins: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.4",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("ellipse", {
+    cx: "12",
+    cy: "6",
+    rx: "7.5",
+    ry: "3"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"
+  })),
+  cash: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.4",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("rect", {
+    x: "2.5",
+    y: "6",
+    width: "19",
+    height: "12",
+    rx: "2.5"
+  }), /*#__PURE__*/React.createElement("circle", {
+    cx: "12",
+    cy: "12",
+    r: "2.6"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M6 9.5v.01M18 14.5v.01",
+    strokeWidth: "3"
+  }))
+};
+const PSTV_STOCK_ICONS = {
+  box: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.6",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M21 8l-9-5-9 5v8l9 5 9-5V8z"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M3 8l9 5 9-5M12 13v8"
+  })),
+  boxes: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.4",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("rect", {
+    x: "3",
+    y: "12.5",
+    width: "8",
+    height: "8",
+    rx: "1.2"
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "13",
+    y: "12.5",
+    width: "8",
+    height: "8",
+    rx: "1.2"
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "8",
+    y: "3.5",
+    width: "8",
+    height: "8",
+    rx: "1.2"
+  })),
+  shelf: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.4",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M3 21V9l9-5.5L21 9v12"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M7 21v-8h10v8M7 17h10"
+  })),
+  layers: (c, sz = 10) => /*#__PURE__*/React.createElement("svg", {
+    width: sz,
+    height: sz,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: c,
+    strokeWidth: "2.4",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    style: {
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M12 3l9 4.8-9 4.8-9-4.8z"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M3 12.2l9 4.8 9-4.8M3 16.6l9 4.8 9-4.8"
+  }))
+};
+const pstvTw = () => window.__bzTweaks || {};
+// final on 25 Nov 2026: sales = Bag, stock = Warehouse (the tweaks were removed; the other icons stay in the maps)
+const pstvSoldIco = (c, sz) => PSTV_SALES_ICONS.bag(c, sz);
+const pstvBoxIco = (c, sz) => PSTV_STOCK_ICONS.shelf(c, sz);
+// tweak "Counts order": stock first (default, like the Yours cards: stock card on top) or sales first (the 20 Nov order)
+const pstvStockFirst = () => true; // stock first, then sales (final; the tweak was removed)
+const pstvOrd = (sales, stock) => pstvStockFirst() ? React.createElement(React.Fragment, null, stock, sales) : React.createElement(React.Fragment, null, sales, stock);
 function PSTVHistBadges({
   ctx,
   v,
@@ -52127,6 +53048,7 @@ function PSTVHistBadges({
     lbl: 'Previous orders',
     ico: pstvBoxIco
   }].filter(x => x.n > 0);
+  if (pstvStockFirst()) items.reverse();
   if (!items.length) return null;
   const num = n => n > 99 ? '99+' : n;
   const base = (x, st, kids) => /*#__PURE__*/React.createElement("span", {
@@ -52828,7 +53750,7 @@ function PSTVRound12({
             gap: 8,
             ...gray(12.5, 600)
           }
-        }, a > 0 && /*#__PURE__*/React.createElement("span", {
+        }, pstvOrd(a > 0 && /*#__PURE__*/React.createElement("span", {
           style: {
             display: 'inline-flex',
             alignItems: 'center',
@@ -52840,7 +53762,7 @@ function PSTVRound12({
             alignItems: 'center',
             gap: 3
           }
-        }, pstvBoxIco(calm || mono ? T.textTertiary : '#8B5CF6', 11), b));
+        }, pstvBoxIco(calm || mono ? T.textTertiary : '#8B5CF6', 11), b)));
       };
       const flagsQuiet = (sz = 13) => t.flags.length ? /*#__PURE__*/React.createElement("span", {
         className: "pstv-tap",
@@ -53313,6 +54235,7 @@ function PSTVRound12({
         const tbg = ctx.v3 ? ctx.trigBg || 'none' : 'none',
           solid = tbg === 'solid';
         const v3Row = (onClick, kids, hl) => /*#__PURE__*/React.createElement("div", {
+          "data-flags-row": onClick === ctx.openChecks ? '' : undefined,
           className: "pstv-press-row",
           onClick: e => {
             e.stopPropagation();
@@ -53324,7 +54247,7 @@ function PSTVRound12({
             gap: 8,
             minWidth: 0,
             cursor: 'pointer',
-            minHeight: ctx.v3c ? 30 : 34,
+            minHeight: ctx.v3 && ctx.topLay === 'a6' ? PSTV_A6_ROW : ctx.v3c ? 30 : 34,
             padding: '0 8px',
             margin: '0 -8px',
             borderRadius: hl ? 10 : 9,
@@ -53458,7 +54381,7 @@ function PSTVRound12({
             gap: 8,
             minWidth: 0,
             cursor: 'pointer',
-            minHeight: 34,
+            minHeight: lay === 'a6' ? PSTV_A6_ROW : 34,
             padding: '0 8px',
             margin: '0 -8px',
             borderRadius: tBg !== 'none' ? 10 : 9,
@@ -53488,7 +54411,7 @@ function PSTVRound12({
             borderRadius: 7,
             boxSizing: 'border-box',
             flexShrink: 0,
-            fontSize: bare ? 13 : 12.5,
+            fontSize: bare ? 16 : 12.5,
             fontWeight: 700,
             fontVariantNumeric: 'tabular-nums',
             lineHeight: 1,
@@ -53510,7 +54433,7 @@ function PSTVRound12({
               })
             })
           }
-        }, ico(hPend ? '#C7C7CC' : n ? c : '#A1A1A8', bare ? 13 : 12), hPend ? '–' : n);
+        }, ico(hPend ? '#C7C7CC' : n ? c : '#A1A1A8', bare ? 16 : 12), hPend ? '–' : n);
         const histTags = /*#__PURE__*/React.createElement("span", {
           style: {
             display: 'inline-flex',
@@ -53518,7 +54441,7 @@ function PSTVRound12({
             gap: 5,
             pointerEvents: 'none'
           }
-        }, hTag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before'), hTag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock'));
+        }, pstvOrd(hTag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before'), hTag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock')));
         // A3: the same tags without a background (icon + number only)
         const histTagsBare = /*#__PURE__*/React.createElement("span", {
           style: {
@@ -53527,12 +54450,13 @@ function PSTVRound12({
             gap: 10,
             pointerEvents: 'none'
           }
-        }, hTag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before', true), hTag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock', true));
+        }, pstvOrd(hTag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before', true), hTag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock', true)));
         // A6: ASIN + history tags + a flags tag (warning icon + number, like the history tags) in one row; the row opens Compliance checks
         const flagIco = (c, sz) => /*#__PURE__*/React.createElement("svg", {
-          width: sz + 1,
+          width: sz,
           height: sz,
           viewBox: "0 0 24 22",
+          preserveAspectRatio: "xMidYMid meet",
           fill: "none"
         }, /*#__PURE__*/React.createElement("path", {
           d: "M10.3 2.6a2 2 0 0 1 3.4 0l8.7 15.1A2 2 0 0 1 20.7 21H3.3a2 2 0 0 1-1.7-3.3L10.3 2.6z",
@@ -53558,15 +54482,26 @@ function PSTVRound12({
             gap: 4,
             height: 22,
             flexShrink: 0,
-            fontSize: 13,
+            fontSize: 16,
             fontWeight: 700,
             fontVariantNumeric: 'tabular-nums',
             lineHeight: 1,
             color: t.flags.length ? L9_FLAG_TXT : '#A1A1A8'
           }
-        }, flagIco(t.flags.length ? L9_FLAG_TXT : '#A1A1A8', 13), t.flags.length);
+        }, /*#__PURE__*/React.createElement("span", {
+          "data-flags-tri": "",
+          style: {
+            display: 'inline-flex'
+          }
+        }, flagIco(t.flags.length ? L9_FLAG_TXT : '#A1A1A8', 16)), /*#__PURE__*/React.createElement("span", {
+          "data-flags-count": "",
+          style: {
+            display: 'inline-block'
+          }
+        }, t.flags.length));
         // A6: the row has a light tint like the trigger row's "light" background: neutral grey with no flags, the flag colour when any flag is raised
-        const v3MetaFlags = ctx.v3 && /*#__PURE__*/React.createElement("div", {
+        const v3MetaFlags = ctx.v3 && /*#__PURE__*/React.createElement(PSTVFit, null, /*#__PURE__*/React.createElement("div", {
+          "data-flags-row": "",
           className: "pstv-press-row",
           onClick: e => {
             e.stopPropagation();
@@ -53575,41 +54510,47 @@ function PSTVRound12({
           style: {
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
+            gap: 'var(--pf-row, 8px)',
             minWidth: 0,
             cursor: 'pointer',
-            minHeight: 34,
+            minHeight: PSTV_A6_ROW,
             padding: '0 8px',
             margin: '0 -8px',
             borderRadius: 10,
-            background: t.flags.length ? L9_FLAG_BG : 'rgba(118,118,128,0.10)'
+            background: t.flags.length ? PSTV_FLAG_TINTS[ctx.flagTint] || PSTV_FLAG_TINTS.current : PSTV_NOFLAG_TINTS[ctx.noFlagTint] || PSTV_NOFLAG_TINTS.current
           }
         }, /*#__PURE__*/React.createElement("span", {
           style: {
             flexShrink: 0,
-            fontSize: ctx.metaSize || 13,
+            fontSize: 'var(--pf-asin, 16px)' /* 26 Nov 2026: 16, like the counts (14 when the row doesn't fit) */,
             fontWeight: 500,
             color: '#8E8E93',
             fontVariantNumeric: 'tabular-nums',
             whiteSpace: 'nowrap'
           }
-        }, r.asin), /*#__PURE__*/React.createElement("span", {
-          style: {
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 10,
-            pointerEvents: 'none'
-          }
-        }, hTag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before', true), hTag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock', true), flagTag), /*#__PURE__*/React.createElement("span", {
+        }, r.asin), ctx.flagsRowAlign === 'split' && /*#__PURE__*/React.createElement("span", {
           style: {
             flex: 1
           }
         }), /*#__PURE__*/React.createElement("span", {
           style: {
             display: 'inline-flex',
-            flexShrink: 0
+            alignItems: 'center',
+            gap: 'var(--pf-gap, 12px)',
+            marginLeft: ctx.flagsRowAlign === 'split' ? 0 : 'calc(var(--pf-gap, 12px) - var(--pf-row, 8px))',
+            pointerEvents: 'none'
           }
-        }, pstv20Ico.chev('#C7C7CC', 7, 12)));
+        }, pstvOrd(hTag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before', true), hTag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock', true)), flagTag), ctx.flagsRowAlign !== 'split' && /*#__PURE__*/React.createElement("span", {
+          style: {
+            flex: 1
+          }
+        }), /*#__PURE__*/React.createElement("span", {
+          style: {
+            display: 'inline-flex',
+            flexShrink: 0,
+            marginLeft: ctx.flagsRowAlign === 'split' ? 4 : 0
+          }
+        }, pstv20Ico.chev('#C7C7CC', 7, 12))));
         const asinTxt = fs => /*#__PURE__*/React.createElement("span", {
           style: {
             flexShrink: 0,
@@ -53745,7 +54686,7 @@ function PSTVRound12({
             width: "8",
             height: "8",
             rx: "1.5"
-          })), cat, 'c'), k !== 142 && item(asinIco, r.asin, 'a'), (r.pastSales || []).length > 0 && item(pstvSoldIco(ic, 12), (r.pastSales || []).length, 's'), (r.listings || []).length > 0 && item(pstvBoxIco(ic, 12), (r.listings || []).length, 'b'));
+          })), cat, 'c'), k !== 142 && item(asinIco, r.asin, 'a'), pstvOrd((r.pastSales || []).length > 0 && item(pstvSoldIco(ic, 12), (r.pastSales || []).length, 's'), (r.listings || []).length > 0 && item(pstvBoxIco(ic, 12), (r.listings || []).length, 'b')));
         })(), lay === 'a1' && /*#__PURE__*/React.createElement("div", {
           style: {
             padding: `0 ${ctx.inset || 0}px 4px`
@@ -53753,7 +54694,7 @@ function PSTVRound12({
         }, v3Rows[0]), /*#__PURE__*/React.createElement("div", {
           style: {
             display: 'flex',
-            gap: ctx.blockGap || 18,
+            gap: lay === 'a6' ? PSTV_A6_COVER_GAP + 8 /* the rows' backgrounds reach 8 to the left */ : ctx.blockGap || 18,
             alignItems: 'center',
             padding: `${ctx.blockPadY != null ? ctx.blockPadY : 10}px ${ctx.inset || 0}px`,
             ...(ctx.flagsBelow ? {
@@ -53761,8 +54702,14 @@ function PSTVRound12({
               boxSizing: 'content-box'
             } : {}),
             ...(ctx.v3 ? {
-              paddingTop: 0
+              paddingTop: lay === 'a6' ? PSTV_A6_PADTOP : 0
             } : {}),
+            ...(lay === 'a6' ? {
+              height: PSTV_A6_ROW * 3 + PSTV_A6_GAP * 2,
+              boxSizing: 'content-box',
+              paddingLeft: 0
+            } : {}),
+            /* A6: the block is as tall as the three rows */
             ...(ctx.red === 13 && t.rej ? {
               background: 'rgba(255,59,48,0.10)',
               boxShadow: 'inset 0 0 0 1px rgba(255,59,48,0.22)',
@@ -53789,8 +54736,8 @@ function PSTVRound12({
         }, inner, asinTxt(12.5), histTags) : inner)((() => {
           const a4 = lay === 'a4' || lay === 'a5' || lay === 'a6',
             big = lay === 'a2' || lay === 'a3' || a4,
-            cw = a4 ? tBg !== 'none' ? 78 : 75 : big ? 86 : ctx.cw,
-            ch = a4 ? tBg !== 'none' ? 110 : 106 : big ? 122 : ctx.ch; // A6 with a title background: 4px between the rows, so the cover is 110 // A4: the cover is as tall as the three rows beside it (3 × 34 + 2 gaps of 2)
+            cw = lay === 'a6' ? PSTV_A6_COVER[0] : a4 ? tBg !== 'none' ? 78 : 75 : big ? 86 : ctx.cw,
+            ch = lay === 'a6' ? PSTV_A6_COVER[1] : a4 ? tBg !== 'none' ? 110 : 106 : big ? 122 : ctx.ch; // A6 with a title background: 4px between the rows, so the cover is 110 // A4: the cover is as tall as the three rows beside it (3 × 34 + 2 gaps of 2)
           const coverNode = ctx.ph && !ctx.isLive ? /*#__PURE__*/React.createElement(PSTVLivePh, {
             ctx: big ? {
               ...ctx,
@@ -53926,7 +54873,7 @@ function PSTVRound12({
               pointerEvents: 'none'
             }
           }, b));
-        })()), ctx.v3 ? col(lay === 'a1' ? [v3TitleOnly, v3MetaTap, v3Rows[1]] : lay === 'a2' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : lay === 'a3' ? [v3Rows[0], v3TitleOnly, v3MetaTap, v3Rows[1]] : lay === 'a6' ? [v3Rows[0], v3TitleOnly, v3MetaFlags] : lay === 'a4' || lay === 'a5' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : [v3Rows[0], v3Title, v3Rows[1]], lay === 'a3' ? 0 : tBg !== 'none' ? 4 : 2) : col(ctx.two ? [
+        })()), ctx.v3 ? col(lay === 'a1' ? [v3TitleOnly, v3MetaTap, v3Rows[1]] : lay === 'a2' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : lay === 'a3' ? [v3Rows[0], v3TitleOnly, v3MetaTap, v3Rows[1]] : lay === 'a6' ? [v3Rows[0], v3TitleOnly, v3MetaFlags] : lay === 'a4' || lay === 'a5' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : [v3Rows[0], v3Title, v3Rows[1]], lay === 'a3' ? 0 : lay === 'a6' ? PSTV_A6_GAP : tBg !== 'none' ? 4 : 2) : col(ctx.two ? [
         /*#__PURE__*/
         // 29: two rows — title · ASIN, then trigger · offer · flags (no price); whole row opens the verdict
         React.createElement("div", {
@@ -56539,7 +57486,8 @@ function PSTVRound4({
     fixed: !!o.scrollPage,
     foot: ctx.v3 ? 'v3' : ctx.offersFoot,
     footCenter: ctx.footCenter || false,
-    r24: !!ctx.r24
+    r24: !!ctx.r24,
+    hist: ctx.histState
   })));
 }
 const PSTV_VERSIONS = [{
@@ -61059,6 +62007,99 @@ function PSTVPhone() {
 
 // PSTV_APP_TOP = the options of the version applied to the Main app (the Main app's "New version" top design; currently A19).
 // A4 (Top layout tweak): the ASIN and the history counts as one bordered pill, centred under the ASR row. No chevron; the pill is the whole tap area; a tap scrolls to Yours.
+// A6 ASIN row tints (tweaks "Flags row · flagged" and "Flags row · no flags")
+// A6 header sizes (26 Nov 2026; were rows 34, gaps 4, cover 78 × 110, no top padding): rows 40, gaps 6, cover 64 × 90 centred on the rows, 6pt above
+const PSTV_A6_ROW = 40,
+  PSTV_A6_GAP = 6,
+  PSTV_A6_COVER = [74, 104],
+  PSTV_A6_PADTOP = 6,
+  PSTV_A6_COVER_GAP = 12; // 26 Nov: cover 74 × 104 (was 71 × 100); 16 from the screen edge on both sides; 12 visible between the cover and the rows // cover 71 × 100 since 26 Nov (was 64 × 90)
+// The A6 third row on small phones (26 Nov 2026): only when its contents don't fit, step down until they do —
+//   1) gaps 12 → 8 (ASIN → first icon and number → next icon)   2) ASIN 16 → 14   3) gaps 8 → 6 and the row's inner gap 8 → 6.
+// Pro and Pro Max never step down. Set as CSS variables on a wrapper that takes no space (display: contents).
+const PSTV_FIT_STEPS = [{}, {
+  '--pf-gap': '8px'
+}, {
+  '--pf-gap': '8px',
+  '--pf-asin': '14px'
+}, {
+  '--pf-gap': '6px',
+  '--pf-row': '6px',
+  '--pf-asin': '14px'
+}];
+function PSTVFit({
+  children
+}) {
+  const ref = React.useRef(null);
+  const fit = React.useCallback(() => {
+    const w = ref.current,
+      row = w && w.firstElementChild;
+    if (!row) return;
+    for (const st of PSTV_FIT_STEPS) {
+      ['--pf-gap', '--pf-row', '--pf-asin'].forEach(k => w.style.removeProperty(k));
+      Object.entries(st).forEach(([k, v]) => w.style.setProperty(k, v));
+      if (row.scrollWidth <= row.clientWidth + 0.5) break;
+    }
+  }, []);
+  React.useLayoutEffect(() => {
+    fit();
+  });
+  React.useEffect(() => {
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [fit]);
+  return /*#__PURE__*/React.createElement("div", {
+    ref: ref,
+    style: {
+      display: 'contents'
+    }
+  }, children);
+}
+const PSTV_FLAG_TINTS = {
+  light: 'rgba(255,159,10,0.10)',
+  current: 'rgba(255,159,10,0.16)',
+  strong: 'rgba(255,159,10,0.24)',
+  warm: 'rgba(255,112,40,0.15)',
+  yellow: 'rgba(255,196,0,0.20)'
+};
+const PSTV_NOFLAG_TINTS = {
+  light: 'rgba(118,118,128,0.06)',
+  current: 'rgba(118,118,128,0.10)',
+  dark: 'rgba(118,118,128,0.16)',
+  cool: 'rgba(88,110,140,0.12)',
+  warm: 'rgba(140,120,100,0.12)'
+};
+// History counts as icon + number (the A6 third row's look): past sales (blue), stock (purple); icons and order from the tweaks. Grey when 0, a dash while checking.
+function PSTVHistTags({
+  r,
+  st,
+  style
+}) {
+  const pend = st === 'pending';
+  const tag = (ico, n, c, title) => /*#__PURE__*/React.createElement("span", {
+    title: pend ? 'Checking…' : title + ': ' + n,
+    style: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 4,
+      fontSize: 16,
+      fontWeight: 700,
+      fontVariantNumeric: 'tabular-nums',
+      lineHeight: 1,
+      color: pend ? '#C7C7CC' : n ? c : '#A1A1A8',
+      transition: 'color .3s'
+    }
+  }, ico(pend ? '#C7C7CC' : n ? c : '#A1A1A8', 16), pend ? '–' : n);
+  return /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 12,
+      pointerEvents: 'none',
+      ...style
+    }
+  }, pstvOrd(tag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before'), tag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock')));
+}
 function PSTVAsinPill({
   ctx
 }) {
@@ -61116,7 +62157,7 @@ function PSTVAsinPill({
       gap: 10,
       pointerEvents: 'none'
     }
-  }, tag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before'), tag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock'))));
+  }, pstvOrd(tag(pstvSoldIco, (r.pastSales || []).length, '#0A84FF', 'Sold before'), tag(pstvBoxIco, (r.listings || []).length, '#AF52DE', 'In stock')))));
 }
 const PSTV_APP_TOP = {
   r4: 221,
@@ -61152,6 +62193,7 @@ const PSTV_APP_TOP = {
 };
 Object.assign(window, {
   PSTVAsinPill,
+  PSTVHistTags,
   PSTVRecentSalesSheet,
   pstvRecentSales,
   PSTVOffersSettingsSheet,
@@ -61821,7 +62863,7 @@ function BVTriggersP({
       kind: 'trigger',
       item: t
     })
-  }))), /*#__PURE__*/React.createElement(CSTrigBgSettings, null));
+  }))));
 }
 
 // ─────────────────────────── Compliance checks ───────────────────────────
@@ -63565,9 +64607,9 @@ function BVAllOffersA({
       style: {
         fontSize: 12.5,
         fontWeight: 600,
-        color: m.underline ? '#F0A23A' : m.color
+        color: m.mine ? m.color : m.underline ? '#F0A23A' : m.color
       }
-    }, m.underline ? 'Amazon' : 'Buy Box')), i === 0, {
+    }, m.mine ? 'Yours' : m.underline ? 'Amazon' : 'Buy Box')), i === 0, {
       padding: '11px 0'
     });
   })));
@@ -70651,9 +71693,7 @@ const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
   "proScanDots": "asinR",
   "device": "pro",
   "result": "found",
-  "camStats": "bar",
-  "proScanLayout": "a6",
-  "titleBg": "grey"
+  "proScanLayout": "a6"
 } /*EDITMODE-END*/;
 // Device (Tweaks): the phone's size in points
 const BZ_DEVICES = {
@@ -71144,44 +72184,6 @@ function BookzyTweaks({
       label: 'A6'
     }],
     onChange: v => setTweak('proScanLayout', v)
-  }), /*#__PURE__*/React.createElement(TweakRadio, {
-    label: "Title background",
-    info: "A6 only: the background behind the title row. Border is a thin grey outline with no fill. Grey matches the ASIN row without flags. White is a white chip with a soft shadow. Trigger is a light tint of the trigger's colour.",
-    value: tweaks.titleBg || 'grey',
-    segments: true,
-    options: [{
-      value: 'none',
-      label: 'None'
-    }, {
-      value: 'border',
-      label: 'Border'
-    }, {
-      value: 'grey',
-      label: 'Grey'
-    }, {
-      value: 'blue',
-      label: 'Blue'
-    }, {
-      value: 'white',
-      label: 'White'
-    }, {
-      value: 'trigger',
-      label: 'Trigger'
-    }],
-    onChange: v => setTweak('titleBg', v)
-  }), /*#__PURE__*/React.createElement(TweakRadio, {
-    label: "Camera stats",
-    info: "How ASR, Sold days and Profit are drawn on top of the camera. Original: three see-through chips. Bar: solid dark, ASR and Sold days together.",
-    value: tweaks.camStats === 'glass' ? 'glass' : 'bar',
-    segments: true,
-    options: [{
-      value: 'glass',
-      label: 'Original'
-    }, {
-      value: 'bar',
-      label: 'Bar'
-    }],
-    onChange: v => setTweak('camStats', v)
   }));
 }
 
