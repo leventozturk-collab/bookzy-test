@@ -38394,6 +38394,30 @@ function PSModeMenu({
 // while Back and Camera fade, and the bar fades out under it. One line: an amber badge with the triangle and the number of flags, the names (cut off with … when they don't fit), a chevron,
 // View, and Close with the 5.5 s timer as a ring around it. When it leaves, the pill shrinks back to the search bar's width and the bar returns.
 // When the timer runs out (not when Close or View is pressed), the flags row at the top shakes 1.5 s later, to show where the flags live.
+// Glide scroll (11 Dec 2026): the page travels on the iOS sheet curve (quick start, long soft landing), slower for longer trips;
+// any touch or wheel hands control straight back to the finger. Reduced motion: it jumps.
+function psBez(x1, y1, x2, y2) { const A = (a, b) => 1 - 3 * b + 3 * a, B = (a, b) => 3 * b - 6 * a, C = a => 3 * a, f = (t, a, b) => ((A(a, b) * t + B(a, b)) * t + C(a)) * t;
+  return x => { let t = x; for (let i = 0; i < 6; i++) { const d = (3 * A(x1, x2) * t + 2 * B(x1, x2)) * t + C(x1); if (!d) break; t -= (f(t, x1, x2) - x) / d; } return f(t, y1, y2); }; }
+const PS_GLIDE_EASE = psBez(0.32, 0.72, 0, 1);
+function psGlideTo(sc, top, done) {
+  const from = sc.scrollTop, dist = top - from;
+  if (Math.abs(dist) < 2 || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) { sc.scrollTop = top; done && done(); return; }
+  if (sc.__glide) sc.__glide();
+  const ms = Math.max(520, Math.min(980, 420 + Math.abs(dist) * 0.42)), t0 = performance.now(); let raf = 0, live = true;
+  const stop = () => { live = false; cancelAnimationFrame(raf); ['touchstart', 'wheel', 'pointerdown'].forEach(ev => sc.removeEventListener(ev, stop)); sc.__glide = null; };
+  ['touchstart', 'wheel', 'pointerdown'].forEach(ev => sc.addEventListener(ev, stop, { passive: true }));
+  sc.__glide = stop;
+  const step = now => { if (!live) return; const t = Math.min(1, (now - t0) / ms); sc.scrollTop = from + dist * PS_GLIDE_EASE(t); if (t < 1) raf = requestAnimationFrame(step); else { stop(); done && done(); } };
+  raf = requestAnimationFrame(step);
+}
+// On arrival the card the user asked for answers: a soft ring in its colour breathes once and the card lifts a hair
+function psPulseYours(sc, which) {
+  if (!which) return;
+  const el = sc.querySelector('[data-yours="' + which + '"]'); if (!el || !el.animate) return;
+  const c = which === 'stock' ? '175,82,222' : '10,132,255';
+  const card = [el, ...el.querySelectorAll('*')].find(x => parseFloat(getComputedStyle(x).borderTopLeftRadius) >= 16 && x.getBoundingClientRect().height > 50) || el.firstElementChild || el; // the rounded card itself, so the ring follows its corners
+  card.animate([{ boxShadow: '0 0 0 0 rgba(' + c + ',0)', transform: 'scale(1)' }, { boxShadow: '0 0 0 3px rgba(' + c + ',0.38), 0 8px 24px rgba(' + c + ',0.16)', transform: 'scale(1.012)', offset: 0.35 }, { boxShadow: '0 0 0 7px rgba(' + c + ',0)', transform: 'scale(1)' }], { duration: 900, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
 const PS_FLAG_TOAST_MS = 5500; // 20 Nov: a little longer (was 4.5 s)
 const PS_PILL_CSS = `@keyframes ps-pill-in{from{clip-path:inset(0 58px round 24px);opacity:.4}to{clip-path:inset(0 0 round 24px);opacity:1}}
 @keyframes ps-pill-out{from{clip-path:inset(0 0 round 24px);opacity:1}to{clip-path:inset(0 58px round 24px);opacity:0}}
@@ -38587,6 +38611,67 @@ function psFlyToFlags(badge, exitKey, onFail) {
       easing: 'ease-out'
     });
   };
+}
+// Flags toast at the top (11 Dec 2026): for the A6-family layouts the toast no longer takes the bottom bar's place. It lies over the header's third row
+// (the ASIN and the three buttons in A10; the buttons in A7–A9; the ASIN and counts row in A6), so the search bar stays where it is.
+// In: the pill grows out of the flags button until it covers the row. Out: it folds back into the flags button, the row reappears from left to right,
+// and when the timer ran out the button answers with a ring and a pop. It scrolls with the page because it lives inside the row. 7.5 s (was 5.5 s).
+const PS_FLAG_TOAST_TOP_MS = 7500;
+// the top toast is used by the V3 layouts of the A6 family (A6–A10); every other layout keeps the bottom pill
+const psTopToast = () => { const t = window.__bzTweaks || {}; return t.proScanTop === 'v3' && typeof PSTV_A6S !== 'undefined' && !!PSTV_A6S[t.proScanLayout]; };
+function PSFlagToastTop({ flags, host, onClose, onOpen, startAt = 0 }) {
+  const [geo, setGeo] = React.useState(null);
+  const pill = React.useRef(null), state = React.useRef({ out: false }), timer = React.useRef(0);
+  const [held, setHeld] = React.useState(false); // 11 Dec 2026: a finger down on the toast stops its timer for good; the ring freezes where it is
+  const EASE = 'cubic-bezier(.32,.72,0,1)';
+  React.useLayoutEffect(() => {
+    const sc = host && host(), row = sc && (sc.querySelector('[data-toast-row]') || sc.querySelector('[data-flags-row]'));
+    if (!row) return;
+    if (getComputedStyle(row).position === 'static') row.style.position = 'relative';
+    const tri = row.querySelector('[data-flags-tri]'), btn = tri && (tri.closest('[role="button"]') || tri.parentElement);
+    const R = row.getBoundingClientRect(), k = row.offsetWidth ? R.width / row.offsetWidth : 1, B = (btn || row).getBoundingClientRect();
+    setGeo({ row, btn, tri, count: row.querySelector('[data-flags-count]'), l: Math.max(0, (B.left - R.left) / k), r: Math.max(0, (R.right - B.right) / k), h: row.offsetHeight });
+  }, []);
+  const clip = g => `inset(0px ${g.r}px 0px ${g.l}px round ${g.h / 2}px)`, FULL = g => `inset(0px 0px 0px 0px round ${g.h / 2}px)`;
+  React.useLayoutEffect(() => { // in
+    const el = pill.current; if (!geo || !el || !el.animate) return;
+    el.animate([{ clipPath: clip(geo), opacity: 0.6 }, { clipPath: FULL(geo), opacity: 1 }], { duration: 460, easing: EASE, fill: 'both' });
+  }, [geo]);
+  const leave = (then, why) => {
+    const el = pill.current, st = state.current; if (st.out) return; st.out = true;
+    if (why === 'open' || !geo || !el || !el.animate || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) { then && then(); return; }
+    const body = el.firstElementChild; if (body && body.animate) body.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' });
+    const a = el.animate([{ clipPath: FULL(geo), opacity: 1 }, { clipPath: clip(geo), opacity: 1, offset: 0.78 }, { clipPath: clip(geo), opacity: 0 }], { duration: 520, easing: EASE, fill: 'forwards' });
+    a.onfinish = () => {
+      if (why === 'timer' && geo.btn && geo.btn.animate) { // the button answers: a ring spreads from it, the button and its number pop
+        geo.btn.animate([{ boxShadow: '0 0 0 0 rgba(255,159,10,0.55)', transform: 'scale(1)' }, { boxShadow: '0 0 0 7px rgba(255,159,10,0)', transform: 'scale(1.07)', offset: 0.4 }, { boxShadow: '0 0 0 10px rgba(255,159,10,0)', transform: 'scale(1)' }], { duration: 560, easing: 'ease-out' });
+        if (geo.count && geo.count.animate) geo.count.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.45)', offset: 0.35 }, { transform: 'scale(1)' }], { duration: 460, easing: 'ease-out' });
+      }
+      then && then();
+    };
+  };
+  React.useEffect(() => { if (held) return; timer.current = setTimeout(() => leave(onClose, 'timer'), Math.max(0, PS_FLAG_TOAST_TOP_MS - startAt)); return () => clearTimeout(timer.current); }, [geo, held]);
+  const hold = () => { clearTimeout(timer.current); if (!held) setHeld(true); };
+  if (!geo) return null;
+  const amber = '#FF9F0A', n = flags.length, h = geo.h, bh = Math.max(24, h - 14), xs = Math.max(32, h - 4); // × button: 4 smaller than the row (40 in a 44 row; was 8 smaller)
+  return ReactDOM.createPortal(React.createElement("div", {
+    ref: pill, role: "status", onPointerDown: hold, onClick: e => { e.stopPropagation(); leave(onOpen, 'open'); },
+    style: { position: 'absolute', left: 0, right: 0, top: 0, height: h, zIndex: 20, borderRadius: h / 2, cursor: 'pointer', background: '#1C1C1E' /* solid: the buttons under it must not show through */, color: '#fff', fontFamily: TOKENS.font,
+      boxShadow: '0 2px 8px rgba(15,15,20,0.16), 0 8px 22px rgba(15,15,20,0.18)', boxSizing: 'border-box', padding: '0 4px 0 7px', display: 'flex', alignItems: 'center' }
+  }, React.createElement("div", { style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 9, animation: 'ps-pill-txt .3s ease-out .16s both' } },
+    React.createElement("style", null, PS_PILL_CSS),
+    React.createElement("span", { title: n + (n === 1 ? ' flag' : ' flags'), style: { display: 'inline-flex', alignItems: 'center', gap: 5, height: bh, padding: '0 10px 0 8px', borderRadius: bh / 2, background: amber, color: '#1C1C1E', flexShrink: 0 } },
+      React.createElement("svg", { width: "15", height: "13", viewBox: "0 0 24 22", fill: "none" },
+        React.createElement("path", { d: "M10.3 2.6a2 2 0 0 1 3.4 0l8.7 15.1A2 2 0 0 1 20.7 21H3.3a2 2 0 0 1-1.7-3.3L10.3 2.6z", fill: "#1C1C1E" }),
+        React.createElement("path", { d: "M12 8.5v5", stroke: amber, strokeWidth: "2.4", strokeLinecap: "round" }), React.createElement("circle", { cx: "12", cy: "17", r: "1.3", fill: amber })),
+      React.createElement("span", { style: { fontSize: 15, fontWeight: 800, fontVariantNumeric: 'tabular-nums', lineHeight: 1 } }, n)),
+    React.createElement("span", { style: { flex: 1, minWidth: 0, fontSize: 14.5, fontWeight: 600, color: 'rgba(255,255,255,0.92)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, flags.join(' · ')),
+    React.createElement("svg", { width: "8", height: "13", viewBox: "0 0 8 13", style: { flexShrink: 0, marginRight: 2 } }, React.createElement("path", { d: "M1.5 1.5l5 5-5 5", stroke: "rgba(255,255,255,0.55)", strokeWidth: "2", fill: "none", strokeLinecap: "round", strokeLinejoin: "round" })),
+    React.createElement("button", { type: "button", "aria-label": "Close", onClick: e => { e.stopPropagation(); leave(onClose, 'close'); },
+      style: { position: 'relative', width: xs, height: xs, borderRadius: xs / 2, border: 'none', background: 'rgba(255,255,255,0.10)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, padding: 0 } },
+      React.createElement("svg", { width: xs, height: xs, viewBox: "0 0 40 40", style: { position: 'absolute', inset: 0, transform: 'rotate(-90deg)' } },
+        React.createElement("circle", { cx: "20", cy: "20", r: "14", fill: "none", stroke: amber, strokeWidth: "2.2", strokeLinecap: "round", strokeDasharray: "88", style: { animation: `ps-pill-ring ${PS_FLAG_TOAST_TOP_MS}ms linear -${startAt}ms forwards`, animationPlayState: held ? 'paused' : 'running' } })),
+      React.createElement("svg", { width: "14", height: "14", viewBox: "0 0 12 12" }, React.createElement("path", { d: "M2.5 2.5l7 7M9.5 2.5l-7 7", stroke: "#fff", strokeWidth: "1.9", strokeLinecap: "round" }))))), geo.row);
 }
 function PSFlagToast({
   flags,
@@ -38792,8 +38877,12 @@ function PSBar({
     WebkitBackdropFilter: 'blur(22px) saturate(180%)',
     boxShadow: bzFloatShadow('0 2px 8px rgba(15,15,20,0.10), 0 12px 30px rgba(15,15,20,0.16)') + ', inset 0 0 0 0.5px rgba(255,255,255,0.6)'
   };
-  const circle = (child, onClick, back) => /*#__PURE__*/React.createElement("div", {
-    onClick: collapsed ? undefined : onClick,
+  // hold (phone test): press and hold for half a second runs it instead of the tap
+  const holdRef = React.useRef({ t: 0, fired: false });
+  const circle = (child, onClick, back, hold) => /*#__PURE__*/React.createElement("div", {
+    onClick: collapsed ? undefined : hold ? e => { if (holdRef.current.fired) { holdRef.current.fired = false; return; } onClick && onClick(e); } : onClick,
+    ...(hold ? { onPointerDown: () => { const h = holdRef.current; h.fired = false; clearTimeout(h.t); h.t = setTimeout(() => { h.fired = true; hold(); }, 520); },
+      onPointerUp: () => clearTimeout(holdRef.current.t), onPointerLeave: () => clearTimeout(holdRef.current.t), onPointerCancel: () => clearTimeout(holdRef.current.t), onContextMenu: e => e.preventDefault() } : {}),
     "data-bz-back": back ? '' : undefined,
     style: {
       width: collapsed ? 0 : 48,
@@ -39014,7 +39103,7 @@ function PSBar({
     d: "M15 15l6 6"
   }), /*#__PURE__*/React.createElement("path", {
     d: "M4 4l5 5"
-  })), () => window.PSTV_PHONE.onNewItem()), modeMenu && !collapsed && /*#__PURE__*/React.createElement(PSModeMenu, {
+  })), () => window.PSTV_PHONE.onNewItem(), false, window.PSTV_PHONE.onHoldNew), modeMenu && !collapsed && /*#__PURE__*/React.createElement(PSModeMenu, {
     mode: mode,
     onPick: k => {
       onChangeMode && onChangeMode(k);
@@ -41909,7 +41998,7 @@ function PSZLower({
       flexDirection: 'column',
       gap: 12
     }
-  }, result.listings && result.listings.length ? /*#__PURE__*/React.createElement(PSStackCard, {
+  }, React.createElement("div", { "data-yours": "stock" }, result.listings && result.listings.length ? /*#__PURE__*/React.createElement(PSStackCard, {
     bare: true,
     lead: lo.cardLead,
     ghostCount: lo.ghostCount,
@@ -41920,7 +42009,7 @@ function PSZLower({
     onShowAll: () => onShowAll('listings')
   }) : /*#__PURE__*/React.createElement(PSYoursEmpty, {
     tall: !!lo.ysEmptyTall
-  }, "No stock on this ASIN"), result.pastSales && result.pastSales.length ? /*#__PURE__*/React.createElement(PSStackCard, {
+  }, "No stock on this ASIN")), React.createElement("div", { "data-yours": "sales" }, result.pastSales && result.pastSales.length ? /*#__PURE__*/React.createElement(PSStackCard, {
     bare: true,
     lead: lo.cardLead,
     ghostCount: lo.ghostCount,
@@ -41931,7 +42020,7 @@ function PSZLower({
     onShowAll: () => onShowAll('pastSales')
   }) : /*#__PURE__*/React.createElement(PSYoursEmpty, {
     tall: !!lo.ysEmptyTall
-  }, "No past sales on this ASIN"))))), /*#__PURE__*/React.createElement("div", {
+  }, "No past sales on this ASIN")))))), /*#__PURE__*/React.createElement("div", {
     style: {
       background: pszSectionBgs().elsewhere,
       padding: `24px 0 ${padBottom}px`,
@@ -42231,16 +42320,14 @@ function ProScanPage({
     flagTint: 'light',
     noFlagTint: 'current',
     flagsRowAlign: 'together',
-    openYours: () => {
-      // A3: the ASIN + history row scrolls the page down to the Yours section
+    openYours: which => {
+      // scrolls the page down to the Yours section with a glide (A1, A3–A5 rows; A7–A10 buttons pass 'stock' or 'sales' and that card pulses on arrival)
       const sc = scrollRef.current,
         y = sc && sc.querySelector('[data-see="yours"]');
       if (!y) return;
       const k = sc.offsetHeight ? sc.getBoundingClientRect().height / sc.offsetHeight : 1; // the phone may be drawn scaled
-      sc.scrollTo({
-        top: Math.max(0, sc.scrollTop + (y.getBoundingClientRect().top - sc.getBoundingClientRect().top) / (k || 1) - 70),
-        behavior: 'smooth'
-      });
+      const top = Math.min(sc.scrollHeight - sc.clientHeight, Math.max(0, sc.scrollTop + (y.getBoundingClientRect().top - sc.getBoundingClientRect().top) / (k || 1) - 18));
+      psGlideTo(sc, top, () => psPulseYours(sc, which));
     },
     ...(layoutOpts || {}),
     v3,
@@ -42634,8 +42721,12 @@ function ProScanPage({
     mode: searchMode,
     onChangeMode: changeSearchMode,
     onRenew: renewSearch,
-    away: !!flagToast && !toastLeaving && !toastV
-  }), flagToast && (() => {
+    away: !!flagToast && !toastLeaving && !toastV && !psTopToast()
+  }), flagToast && psTopToast() && !toastV ? React.createElement(PSFlagToastTop, {
+    key: flagToast.key, flags: flagToast.flags, startAt: flagToast.startAt || 0, host: () => scrollRef.current,
+    onClose: () => setFlagToast(null),
+    onOpen: () => { setFlagToast(null); setResultsFocus(v3 ? 'onlyChecks' : 'checks'); setResultsOpen(true); }
+  }) : flagToast && (() => {
     const T = toastV && window.FTVToast ? window.FTVToast : PSFlagToast;
     return /*#__PURE__*/React.createElement(T, {
       key: flagToast.key,
@@ -54247,7 +54338,7 @@ function PSTVRound12({
             gap: 8,
             minWidth: 0,
             cursor: 'pointer',
-            minHeight: ctx.v3 && ctx.topLay === 'a6' ? PSTV_A6_ROW : ctx.v3c ? 30 : 34,
+            minHeight: ctx.v3 && PSTV_A6S[ctx.topLay] ? pstvA6RowH(ctx.topLay) : ctx.v3c ? 30 : 34,
             padding: '0 8px',
             margin: '0 -8px',
             borderRadius: hl ? 10 : 9,
@@ -54268,7 +54359,7 @@ function PSTVRound12({
           }
         }, pstv20Ico.chev(hl === 'solid' ? 'rgba(255,255,255,0.85)' : '#C7C7CC', 7, 12)));
         // A6: trigger name in sentence case at 700; the detail shows only "No T.P." (no target price), nothing else
-        const a6 = ctx.v3 && ctx.topLay === 'a6';
+        const a6 = ctx.v3 && PSTV_A6S[ctx.topLay];
         const v3Rows = ctx.v3 && [v3Row(ctx.openTriggers || ctx.openVerdict, /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
           style: {
             fontFamily: T.fontDisplay,
@@ -54353,7 +54444,7 @@ function PSTVRound12({
         //   · a2 = bigger cover with the ASIN and the history tags under it; trigger / title / flags right · a3 = a2's cover, with ASIN + tags as a row after the title (tap: scroll to Yours) · a4 = cover as tall as the three rows; ASIN + bare tags as a bordered pill centred under the ASR row (PSTVAsinPill) · a5 = a4 with the pill after the Buy Box cards (placed by the page, PSZLower). a1 and a2 show history as tags (icon + number), not dots.
         const lay = ctx.v3 && ctx.topLay || 'orig';
         // A6 (tweak "Title background"): none · border (a thin grey border, no fill) · grey · blue · white (a white chip with a soft shadow) · trigger (a light tint of the trigger's colour)
-        const tBg = lay === 'a6' ? ctx.titleBg || 'none' : 'none';
+        const tBg = PSTV_A6S[lay] ? ctx.titleBg || 'none' : 'none';
         const TITLE_BG = {
           border: {
             boxShadow: 'inset 0 0 0 1px rgba(60,60,67,0.18)'
@@ -54381,7 +54472,7 @@ function PSTVRound12({
             gap: 8,
             minWidth: 0,
             cursor: 'pointer',
-            minHeight: lay === 'a6' ? PSTV_A6_ROW : 34,
+            minHeight: PSTV_A6S[lay] ? pstvA6RowH(lay) : 34,
             padding: '0 8px',
             margin: '0 -8px',
             borderRadius: tBg !== 'none' ? 10 : 9,
@@ -54551,6 +54642,48 @@ function PSTVRound12({
             marginLeft: ctx.flagsRowAlign === 'split' ? 4 : 0
           }
         }, pstv20Ico.chev('#C7C7CC', 7, 12))));
+        // A7–A10: the third row as three buttons
+        const BT = PSTV_A7[lay];
+        const v3Btns = ctx.v3 && BT && (() => {
+          const stockN = (r.listings || []).length, salesN = (r.pastSales || []).length, flagN = t.flags.length;
+          const mk = (key, icoEl, n, c, title, onClick, o) => {
+            o = o || {};
+            const pend = o.pend, on = !pend && n > 0, col = pend ? '#C7C7CC' : on ? c : '#A1A1A8';
+            const fill = o.flag && on ? (BT.glass ? 'rgba(255,159,10,0.24)' : 'rgba(255,159,10,0.18)')
+              : BT.glass ? (on ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.34)')
+              : on ? c + '1A' : 'rgba(118,118,128,0.10)';
+            return React.createElement("div", {
+              key: key, className: "pstv-press-row", title: pend ? 'Checking…' : title + ': ' + n, role: "button",
+              onClick: e => { e.stopPropagation(); onClick && onClick(); },
+              style: { flex: BT.eq || o.wide ? '1 1 0' : '0 0 auto', minWidth: 0, height: BT.h, boxSizing: 'border-box', padding: BT.small ? '0 10px 0 11px' : BT.eq ? '0 6px' : BT.hug ? '0 12px 0 14px' : o.wide ? '0 10px 0 11px' : BT.wideFlags ? '0 7px 0 9px' : '0 9px 0 11px', borderRadius: BT.r, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: o.wide ? 'flex-start' : 'center', gap: BT.small || BT.wideFlags ? 4 : BT.hug ? 6 : 5, background: fill, transition: 'background .3s, color .3s, box-shadow .3s',
+                ...(BT.glass ? { backdropFilter: 'blur(14px) saturate(180%)', WebkitBackdropFilter: 'blur(14px) saturate(180%)',
+                  boxShadow: on ? (o.flag ? 'inset 0 0 0 0.5px rgba(178,106,0,0.28), 0 1px 2px rgba(15,15,20,0.05)' : '0 1px 2px rgba(15,15,20,0.07), 0 0 0 0.5px rgba(60,60,67,0.10), inset 0 1px 0 rgba(255,255,255,0.9)') : 'inset 0 0 0 0.5px rgba(60,60,67,0.14)' } : {}),
+                fontSize: BT.small ? 15 : 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', lineHeight: 1, color: col, whiteSpace: 'nowrap' }
+            }, o.flag ? React.createElement("span", { "data-flags-tri": "", style: { display: 'inline-flex', flexShrink: 0 } }, icoEl(col)) : React.createElement("span", { style: { display: 'inline-flex', flexShrink: 0 } }, icoEl(col)),
+              o.wide ? React.createElement(React.Fragment, null,
+                React.createElement("span", { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 14.5, fontWeight: 600, marginLeft: 1 } }, on ? t.flags[0] : 'No flags'),
+                on && n > 1 && React.createElement("span", { style: { flexShrink: 0, fontSize: 13, fontWeight: 700, opacity: 0.75 } }, '+' + (n - 1)),
+                React.createElement("span", { "data-flags-count": "", style: { display: 'none' } }, n))
+              : React.createElement("span", o.flag ? { "data-flags-count": "", style: { display: 'inline-block' } } : null, pend ? '–' : n),
+              // 11 Dec 2026: a chevron says what the tap does — down = scrolls to Yours, right = opens Compliance checks
+              React.createElement("span", { style: { display: 'inline-flex', flexShrink: 0, marginLeft: o.wide ? 2 : 1, opacity: on ? 0.55 : 0.8, transform: o.flag ? 'none' : 'rotate(90deg)' } }, pstv20Ico.chev(on ? col : '#C7C7CC', 5.5, 9.5)));
+          };
+          const isz = BT.small ? 15 : 16;
+          return React.createElement("div", { "data-flags-row": "", style: { display: 'flex', alignItems: 'center', gap: 8, minHeight: BT.small ? BT.h : Math.max(PSTV_A6_ROW, BT.h), margin: BT.below ? 0 : '0 -8px', minWidth: 0, flexShrink: 0 } },
+            mk('st', c => pstvBoxIco(c, isz), stockN, '#AF52DE', 'In stock', () => ctx.openYours && ctx.openYours('stock'), { pend: hPend }),
+            mk('sl', c => pstvSoldIco(c, isz), salesN, '#0A84FF', 'Sold before', () => ctx.openYours && ctx.openYours('sales'), { pend: hPend }),
+            mk('fl', c => flagIco(c, isz), flagN, L9_FLAG_TXT, 'Flags', () => ctx.openChecks && ctx.openChecks(), { flag: true, wide: !!BT.wideFlags }));
+        })();
+        // A7–A10: the ASIN under the cover, small and quiet; a tap copies it
+        const asinCopy = fs => React.createElement("span", {
+          className: "pstv-tap", title: "Copy ASIN",
+          onClick: e => { e.stopPropagation(); const el = e.currentTarget, a = r.asin; try { navigator.clipboard && navigator.clipboard.writeText(a); } catch (x) {} if (el.dataset.c) return; el.dataset.c = '1'; el.textContent = 'Copied'; el.style.color = '#34C759'; setTimeout(() => { el.textContent = a; el.style.color = '#8E8E93'; delete el.dataset.c; }, 1100); },
+          style: { fontSize: fs, fontWeight: 500, color: '#8E8E93', fontVariantNumeric: 'tabular-nums', lineHeight: Math.ceil(fs * 1.25) + 'px', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'color .2s', flexShrink: 0 }
+        }, r.asin);
+        const asinUnder = BT && !BT.below && asinCopy(BT.asinFs || 11.5);
+        // A10: the third row under the cover and the two rows, across the full width (order: after the rows)
+        const v3Below = BT && BT.below && React.createElement("div", { "data-toast-row": "", style: { order: 2, flex: '0 0 calc(100% + 8px)', minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingLeft: 2, /* 8 wider than the block: the buttons end where the rows' backgrounds end */ boxSizing: 'border-box' } }, asinCopy(BT.asinFs || 16), v3Btns);
         const asinTxt = fs => /*#__PURE__*/React.createElement("span", {
           style: {
             flexShrink: 0,
@@ -54694,7 +54827,7 @@ function PSTVRound12({
         }, v3Rows[0]), /*#__PURE__*/React.createElement("div", {
           style: {
             display: 'flex',
-            gap: lay === 'a6' ? PSTV_A6_COVER_GAP + 8 /* the rows' backgrounds reach 8 to the left */ : ctx.blockGap || 18,
+            gap: PSTV_A6S[lay] ? PSTV_A6_COVER_GAP + 8 /* the rows' backgrounds reach 8 to the left */ : ctx.blockGap || 18,
             alignItems: 'center',
             padding: `${ctx.blockPadY != null ? ctx.blockPadY : 10}px ${ctx.inset || 0}px`,
             ...(ctx.flagsBelow ? {
@@ -54702,13 +54835,16 @@ function PSTVRound12({
               boxSizing: 'content-box'
             } : {}),
             ...(ctx.v3 ? {
-              paddingTop: lay === 'a6' ? PSTV_A6_PADTOP : 0
+              paddingTop: PSTV_A6S[lay] ? PSTV_A6_PADTOP : 0
             } : {}),
-            ...(lay === 'a6' ? {
-              height: PSTV_A6_ROW * 3 + PSTV_A6_GAP * 2,
+            ...(PSTV_A6S[lay] ? {
+              height: pstvA6BlockH(lay),
               boxSizing: 'content-box',
               paddingLeft: 0
             } : {}),
+            ...(PSTV_A7[lay] && PSTV_A7[lay].below ? { height: 'auto', flexWrap: 'wrap', rowGap: PSTV_A6_GAP } : {}),
+            ...(PSTV_A7[lay] && PSTV_A7[lay].x ? { display: 'block', height: 'auto', paddingRight: 0 } : {}),
+            ...(PSTV_A7[lay] && PSTV_A7[lay].x ? { paddingBottom: 0 } : {}), // 12 Dec 2026: the space under these headers is set only by the spacer below (pstvXGapBelow)
             /* A6: the block is as tall as the three rows */
             ...(ctx.red === 13 && t.rej ? {
               background: 'rgba(255,59,48,0.10)',
@@ -54717,7 +54853,7 @@ function PSTVRound12({
               margin: '0 -6px',
               padding: `10px ${(ctx.inset || 0) + 6}px 10px`
             } : {}),
-            ...(lay !== 'orig' && lay !== 'a4' && lay !== 'a5' && lay !== 'a6' ? {
+            ...(lay !== 'orig' && lay !== 'a4' && lay !== 'a5' && !PSTV_A6S[lay] ? {
               height: 'auto',
               paddingBottom: 8,
               ...(lay === 'a2' ? {
@@ -54733,15 +54869,15 @@ function PSTVRound12({
             gap: 7,
             flexShrink: 0
           }
-        }, inner, asinTxt(12.5), histTags) : inner)((() => {
-          const a4 = lay === 'a4' || lay === 'a5' || lay === 'a6',
+        }, inner, asinTxt(12.5), histTags) : PSTV_A7[lay] && PSTV_A7[lay].x ? pstvXHead({ v: PSTV_A7[lay].x, cover: inner, t, tType, r, ctx, pend: hPend }) : PSTV_A7[lay] && PSTV_A7[lay].below ? React.createElement(React.Fragment, null, inner, v3Below) : PSTV_A7[lay] ? React.createElement("div", { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, flexShrink: 0, width: pstvA6Cover(lay)[0] } }, inner, asinUnder) : inner)((() => {
+          const a4 = lay === 'a4' || lay === 'a5' || PSTV_A6S[lay],
             big = lay === 'a2' || lay === 'a3' || a4,
-            cw = lay === 'a6' ? PSTV_A6_COVER[0] : a4 ? tBg !== 'none' ? 78 : 75 : big ? 86 : ctx.cw,
-            ch = lay === 'a6' ? PSTV_A6_COVER[1] : a4 ? tBg !== 'none' ? 110 : 106 : big ? 122 : ctx.ch; // A6 with a title background: 4px between the rows, so the cover is 110 // A4: the cover is as tall as the three rows beside it (3 × 34 + 2 gaps of 2)
+            cw = PSTV_A6S[lay] ? pstvA6Cover(lay)[0] : a4 ? tBg !== 'none' ? 78 : 75 : big ? 86 : ctx.cw,
+            ch = PSTV_A6S[lay] ? pstvA6Cover(lay)[1] : a4 ? tBg !== 'none' ? 110 : 106 : big ? 122 : ctx.ch; // A6 with a title background: 4px between the rows, so the cover is 110 // A4: the cover is as tall as the three rows beside it (3 × 34 + 2 gaps of 2)
           const coverNode = ctx.ph && !ctx.isLive ? /*#__PURE__*/React.createElement(PSTVLivePh, {
             ctx: big ? {
               ...ctx,
-              phW: cw,
+              phW: cw, phR: PSTV_A7[lay] && PSTV_A7[lay].coverR,
               phH: ch
             } : ctx,
             kind: ctx.ph
@@ -54750,7 +54886,7 @@ function PSTVRound12({
               position: 'relative',
               flexShrink: 0
             }
-          }, ctx.bindUnder ? coverX(ctx.two ? cw || 50 : 72, ctx.two ? ch || 72 : 104, ctx.two ? 8 : 10, undefined, () => {} /* TODO: open the product's Amazon page */) : coverX(62, 90), !ctx.bindUnder && /*#__PURE__*/React.createElement("span", {
+          }, ctx.bindUnder ? coverX(ctx.two ? cw || 50 : 72, ctx.two ? ch || 72 : 104, PSTV_A7[lay] && PSTV_A7[lay].coverR || (ctx.two ? 8 : 10), undefined, () => {} /* TODO: open the product's Amazon page */) : coverX(62, 90), !ctx.bindUnder && /*#__PURE__*/React.createElement("span", {
             style: {
               position: 'absolute',
               right: 5,
@@ -54870,10 +55006,15 @@ function PSTVRound12({
               fontWeight: 800,
               letterSpacing: 0.3,
               color: '#3A3A3C',
-              pointerEvents: 'none'
+              pointerEvents: 'none',
+              // A9 / A10: a bigger badge that reads on any cover — dark chip, white text, a thin white ring (so it also stands off dark covers)
+              ...(PSTV_A7[lay] && PSTV_A7[lay].bigBadge ? { bottom: 6, right: 6, minWidth: 28, height: 24, padding: '0 7px', borderRadius: 8, background: 'rgba(28,28,30,0.88)', color: '#fff', fontSize: 13, letterSpacing: 0.4,
+                boxShadow: '0 0 0 1.5px rgba(255,255,255,0.9), 0 2px 6px rgba(15,15,20,0.32)' } : {}),
+              // on the smaller covers of A11–A14 the dark badge is one step smaller, so it doesn't swallow the cover
+              ...(PSTV_A7[lay] && PSTV_A7[lay].bigBadge && pstvA6Cover(lay)[0] < 72 ? { bottom: 4, right: 4, minWidth: 24, height: 20, padding: '0 6px', borderRadius: 7, fontSize: 11.5 } : {})
             }
           }, b));
-        })()), ctx.v3 ? col(lay === 'a1' ? [v3TitleOnly, v3MetaTap, v3Rows[1]] : lay === 'a2' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : lay === 'a3' ? [v3Rows[0], v3TitleOnly, v3MetaTap, v3Rows[1]] : lay === 'a6' ? [v3Rows[0], v3TitleOnly, v3MetaFlags] : lay === 'a4' || lay === 'a5' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : [v3Rows[0], v3Title, v3Rows[1]], lay === 'a3' ? 0 : lay === 'a6' ? PSTV_A6_GAP : tBg !== 'none' ? 4 : 2) : col(ctx.two ? [
+        })()), ctx.v3 && PSTV_A7[lay] && PSTV_A7[lay].x ? null : ctx.v3 ? col(lay === 'a1' ? [v3TitleOnly, v3MetaTap, v3Rows[1]] : lay === 'a2' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : lay === 'a3' ? [v3Rows[0], v3TitleOnly, v3MetaTap, v3Rows[1]] : PSTV_A6S[lay] ? PSTV_A7[lay] && PSTV_A7[lay].below ? [v3Rows[0], v3TitleOnly] : [v3Rows[0], v3TitleOnly, PSTV_A7[lay] ? v3Btns : v3MetaFlags] : lay === 'a4' || lay === 'a5' ? [v3Rows[0], v3TitleOnly, v3Rows[1]] : [v3Rows[0], v3Title, v3Rows[1]], lay === 'a3' ? 0 : PSTV_A6S[lay] ? PSTV_A6_GAP : tBg !== 'none' ? 4 : 2) : col(ctx.two ? [
         /*#__PURE__*/
         // 29: two rows — title · ASIN, then trigger · offer · flags (no price); whole row opens the verdict
         React.createElement("div", {
@@ -57449,7 +57590,7 @@ function PSTVRound4({
     }
   }, top), /*#__PURE__*/React.createElement("div", {
     style: {
-      height: (o.gapStats || 14) - (ctx.r24 ? 6 : 0)
+      height: ctx.v3 && PSTV_A7[ctx.topLay] && PSTV_A7[ctx.topLay].x ? pstvXGapBelow(ctx.topLay) : (o.gapStats || 14) - (ctx.r24 ? 6 : 0)
     }
   }), /*#__PURE__*/React.createElement(PSTVStatsArea, _extends({
     ctx: ctx,
@@ -60345,7 +60486,7 @@ function PSTVLivePh({
     position: 'relative',
     width: w,
     height: h,
-    borderRadius: 10,
+    borderRadius: ctx.phR || 10,
     flexShrink: 0,
     background: '#ECECF0',
     display: 'flex',
@@ -60362,7 +60503,7 @@ function PSTVLivePh({
       background: 'rgba(27,158,81,0.05)',
       boxShadow: `inset 0 0 0 1.5px ${G}55`,
       cursor: 'pointer',
-      borderRadius: 10,
+      borderRadius: ctx.phR || 10,
       outline: `1.5px dashed ${G}88`,
       outlineOffset: -1.5
     }
@@ -62009,11 +62150,141 @@ function PSTVPhone() {
 // A4 (Top layout tweak): the ASIN and the history counts as one bordered pill, centred under the ASR row. No chevron; the pill is the whole tap area; a tap scrolls to Yours.
 // A6 ASIN row tints (tweaks "Flags row · flagged" and "Flags row · no flags")
 // A6 header sizes (26 Nov 2026; were rows 34, gaps 4, cover 78 × 110, no top padding): rows 40, gaps 6, cover 64 × 90 centred on the rows, 6pt above
+// Top layouts A7–A10 (11 Dec 2026), all based on A6: the ASIN sits under the cover (tap to copy) and the third row is three buttons —
+// stock, past sales (each scrolls to Yours and pulses its card) and flags (opens Compliance checks).
+//   a7 = three equal glass pills, icon + number · a8 = stock and sales compact, flags wide with the first flag's name
+//   a9 = three equal buttons with the rows' corners and tints · a10 = smaller pills (32), left-aligned
+const PSTV_A6S = { a6: 1, a7: 1, a8: 1, a9: 1, a10: 1, a9x: 1, a10x: 1, a11: 1, a12: 1, a16: 1, a17: 1, a18: 1, a19: 1, a20: 1, a21: 1, a13: 1, a14: 1, a15: 1, a12o: 1, a13o: 1, a14o: 1, a15o: 1 };
+const PSTV_A7 = { a7: { h: 40, r: 999, eq: true, glass: true }, a8: { h: 40, r: 999, wideFlags: true, glass: true }, a9x: { h: 40, r: 10, eq: true }, a10x: { h: 32, r: 999, glass: true, small: true }, // the first A9 / A10 (dropped 11 Dec 2026, kept)
+  // A9 (11 Dec 2026, based on A7): bigger cover (92 × 130) with a bigger, darker binding badge; ASIN under it at 14; buttons 44 tall that hug their content
+  a9: { h: 44, r: 999, glass: true, hug: true, cover: [92, 130], asinFs: 13.5, bigBadge: true },
+  // A10: trigger and title together as tall as the cover; third row across the full width: ASIN on the left, the three buttons on the right
+  a10: { h: 44, r: 999, glass: true, hug: true, bigBadge: true, below: true, rowH: 51, asinFs: 16 },
+  // "Top experience" A11–A15 (11 Dec 2026): the whole header is drawn by pstvXHead. In all of them the ASIN is plain text beside the title (no copy),
+  // title + ASIN is one ghost row that opens Product details, and stock / sales / flags are filled buttons with big tap areas.
+  a11: { x: 11, h: 44, r: 14, cover: [68, 96], bigBadge: true },
+  // the first A12–A15 (dropped 11 Dec 2026, kept): joined white control · one white card · trigger banner · big cover with pills
+  a12o: { x: 112, h: 44, r: 14, cover: [68, 96], bigBadge: true }, a13o: { x: 113, h: 44, r: 14, cover: [64, 90], bigBadge: true }, a14o: { x: 114, h: 44, r: 14, cover: [50, 70], bigBadge: true }, a15o: { x: 115, h: 44, r: 14, cover: [78, 110], bigBadge: true },
+  // the second A12–A15, all built on A11 (trigger, buttons beside the cover, title · ASIN ghost row). Two aims: the third row belongs to the header, and the trigger colour leads.
+  a12: { x: 12, h: 44, r: 14, cover: [76, 104], bigBadge: true },
+  // A16 (11 Dec 2026): A12 with the title · ASIN row filled like the trigger row (light tint of the trigger's colour, same corners and side padding), spanning the full width
+  a16: { x: 16, h: 44, r: 14, cover: [76, 104], bigBadge: true },
+  // A17: A16 with rows 48 (trigger), 48 (buttons), 40 (title · ASIN); the cover stays 76 × 104 = 48 + 8 + 48
+  a17: { x: 17, h: 48, r: 20, cover: [76, 104], bigBadge: true, coverR: 12, rowR: 20 },
+  // A18 / A19: A17 with the title · ASIN row white (like the cards below) or with no background at all (text and chevron only)
+  a18: { x: 18, h: 48, r: 20, cover: [76, 104], bigBadge: true, coverR: 12, rowR: 20 }, a19: { x: 19, h: 48, r: 20, cover: [76, 104], bigBadge: true, coverR: 12, rowR: 20 },
+  // A20 (11 Dec 2026): A19 with the buttons' icon and number on the left and the chevron on the right
+  a20: { x: 20, h: 48, r: 20, cover: [76, 104], bigBadge: true, coverR: 12, rowR: 20 },
+  // A21 = B10 (12 Dec 2026): B9 with the title · ASIN row moved to the top, full width; the cover, trigger and buttons under it
+  a21: { x: 21, h: 48, r: 20, cover: [76, 104], bigBadge: true, coverR: 12, rowR: 20 },
+  // 11 Dec 2026: corners for A17–A19 — cover 12, everything in the header 20, cards 24 (were 10 / 14–16 / 24)
+  a13: { x: 13, h: 44, r: 14, cover: [70, 100], bigBadge: true }, a14: { x: 14, h: 44, r: 14, cover: [68, 96], bigBadge: true }, a15: { x: 15, h: 44, r: 14, cover: [68, 96], bigBadge: true } };
+// ── "Top experience" headers (A11–A15) ─────────────────────────────────────────────
+//   A11 = trigger, then three filled buttons beside the cover; title · ASIN as a ghost row underneath (the direction asked for)
+//   A12 = A11 with the three counts joined into one white segmented control; title over ASIN in the ghost row
+//   A13 = one white card like the cards below it: cover, trigger, title + ASIN; the three counts are the card's footer, each with its label
+//   A14 = the trigger as a full-width banner on top; a small cover with a two-line title + ASIN; three labelled buttons across the full width
+//   A15 = big cover; trigger and a ghost title + ASIN beside it; three labelled pills across the full width
+const PSTV_X_CSS = `.pstvx-b{container-type:inline-size}@container (max-width: 106px){.pstvx-l{display:none}}`;
+function pstvXHead(P) {
+  const { v, cover, t, tType, r, ctx, pend } = P, h = React.createElement, T = window.TOKENS;
+  const name = t.ok ? t.name : t.none ? 'No triggers' : 'No trigger match', noTP = tType === 'No target';
+  const tri = (c, sz) => h("svg", { width: sz, height: sz, viewBox: "0 0 24 22", preserveAspectRatio: "xMidYMid meet", fill: "none" },
+    h("path", { d: "M10.3 2.6a2 2 0 0 1 3.4 0l8.7 15.1A2 2 0 0 1 20.7 21H3.3a2 2 0 0 1-1.7-3.3L10.3 2.6z", stroke: c, strokeWidth: "2.4", strokeLinejoin: "round" }),
+    h("path", { d: "M12 8.5v4.5", stroke: c, strokeWidth: "2.4", strokeLinecap: "round" }), h("circle", { cx: "12", cy: "16.6", r: "1.3", fill: c }));
+  const chev = (c, down, w, hh, op) => h("span", { style: { display: 'inline-flex', flexShrink: 0, opacity: op == null ? 1 : op, transform: down ? 'rotate(90deg)' : 'none' } }, pstv20Ico.chev(c, w || 5.5, hh || 9.5));
+  const stop = fn => e => { e.stopPropagation(); fn && fn(); };
+  const X_PULL = -30; // the block leaves 30 under the header; the new versions bring the cards to 12 (A12) or 16 (the card versions)
+  const trig = (H, R, fs, pad, bare) => h("div", { className: "pstv-press-row", onClick: stop(ctx.openTriggers || ctx.openVerdict),
+    style: { height: H, borderRadius: R, background: bare ? 'transparent' : t.color, display: 'flex', alignItems: 'center', gap: 8, padding: pad || '0 12px 0 14px', boxSizing: 'border-box', cursor: 'pointer', minWidth: 0 } },
+    h("span", { style: { fontFamily: T.fontDisplay, fontSize: fs || 18, fontWeight: 700, color: '#fff', flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, name),
+    noTP && h("span", { style: { fontSize: 13, fontWeight: 500, color: 'rgba(255,255,255,0.8)', textTransform: 'uppercase', letterSpacing: 0.3, whiteSpace: 'nowrap', flexShrink: 0 } }, 'No T.P.'),
+    h("span", { style: { flex: 1 } }), chev('rgba(255,255,255,0.85)', false, 7, 12));
+  const C = [
+    { k: 'stock', n: (r.listings || []).length, c: '#AF52DE', ico: pstvBoxIco, label: 'Stock', go: () => ctx.openYours && ctx.openYours('stock'), pend: pend },
+    { k: 'sales', n: (r.pastSales || []).length, c: '#0A84FF', ico: pstvSoldIco, label: 'Sales', go: () => ctx.openYours && ctx.openYours('sales'), pend: pend },
+    { k: 'flags', n: t.flags.length, c: L9_FLAG_TXT, ico: tri, label: 'Flags', go: () => ctx.openChecks && ctx.openChecks(), flag: true }];
+  const btn = (x, o, i) => {
+    const on = !x.pend && x.n > 0, col = o.onColor && !on ? 'rgba(255,255,255,0.9)' : x.pend ? '#C7C7CC' : on ? x.c : '#A1A1A8';
+    const fill = o.onColor ? (on ? '#FFFFFF' : 'rgba(255,255,255,0.20)') : o.white ? (x.flag && on ? 'linear-gradient(rgba(255,159,10,0.20),rgba(255,159,10,0.20)), #FFFFFF' : on ? '#FFFFFF' : 'rgba(255,255,255,0.5)') : o.seg ? (x.flag && on ? 'rgba(255,159,10,0.16)' : 'transparent') : x.flag && on ? 'rgba(255,159,10,0.22)' : on ? x.c + '1C' : 'rgba(118,118,128,0.09)';
+    return h("div", { key: x.k, role: "button", className: "pstv-press-row" + (o.label ? ' pstvx-b' : ''), title: x.pend ? 'Checking…' : x.label + ': ' + x.n, onClick: stop(x.go),
+      style: { flex: '1 1 0', minWidth: 0, height: o.H, borderRadius: o.seg ? 0 : o.R, background: fill, display: 'flex', cursor: 'pointer', boxSizing: 'border-box',
+        ...(o.split ? { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '0 12px 0 14px' } : { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }),
+        color: col, fontSize: 17, fontWeight: 700, fontVariantNumeric: 'tabular-nums', lineHeight: 1, whiteSpace: 'nowrap', transition: 'background .3s, color .3s',
+        ...(o.seg && i > 0 ? { boxShadow: 'inset 0.5px 0 0 rgba(60,60,67,0.18)' } : {}) } },
+      h("span", { style: { display: 'inline-flex', alignItems: 'center', gap: 5 } },
+        h("span", x.flag ? { "data-flags-tri": "", style: { display: 'inline-flex' } } : { style: { display: 'inline-flex' } }, x.ico(col, 17)),
+        h("span", x.flag ? { "data-flags-count": "", style: { display: 'inline-block' } } : null, x.pend ? '–' : x.n),
+        o.label && !o.stack && h("span", { className: "pstvx-l", style: { fontSize: 13.5, fontWeight: 600, marginLeft: 1 } }, x.label),
+        !o.split && chev(on || o.onColor ? col : '#C7C7CC', !x.flag, 5.5, 9.5, on ? 0.55 : 0.8)),
+      o.split && chev(on || o.onColor ? col : '#C7C7CC', !x.flag, 5.5, 9.5, on ? 0.55 : 0.8), // A20: value on the left, chevron on the right
+      o.stack && h("span", { style: { fontSize: 11.5, fontWeight: 600, letterSpacing: 0.1, color: on ? col : '#A1A1A8', opacity: on ? 0.85 : 1 } }, x.label));
+  };
+  const btnRow = (o, st) => h("div", { "data-flags-row": "", style: { display: 'flex', gap: o.seg ? 0 : 6, minWidth: 0, ...st } }, C.map((x, i) => btn(x, o, i)));
+  const titleSt = (fs, lines) => ({ fontFamily: T.fontDisplay, fontSize: fs, fontWeight: 600, color: T.text, letterSpacing: -0.2, minWidth: 0, overflow: 'hidden',
+    ...(lines === 2 ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: 1.22 } : { whiteSpace: 'nowrap', textOverflow: 'ellipsis', lineHeight: 1.2 }) });
+  const asinSt = { fontSize: 13, fontWeight: 500, color: '#8E8E93', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', lineHeight: 1.2 };
+  // title + ASIN: text only, a right chevron, no background; the whole row opens Product details
+  const ghost = o => h("div", { className: "pstv-press-row", onClick: stop(ctx.openProduct),
+    style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, minHeight: o.H, cursor: 'pointer', borderRadius: 10, padding: o.pad || '0 4px 0 2px', boxSizing: 'border-box', ...o.st } },
+    o.two ? h("div", { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 } }, h("span", { style: titleSt(o.fs || 17, o.lines) }, r.title), h("span", { style: asinSt }, r.asin))
+      : h(React.Fragment, null, h("span", { style: { ...titleSt(o.fs || 17), flex: '0 1 auto', ...(o.solid ? { color: '#fff' } : {}) } }, r.title), h("span", { style: { ...asinSt, flexShrink: 0, ...(o.solid ? { color: 'rgba(255,255,255,0.78)' } : {}) } }, r.asin), h("span", { style: { flex: 1 } })),
+    chev(o.solid ? 'rgba(255,255,255,0.85)' : '#C7C7CC', false, 7, 12));
+  const side = kids => h("div", { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } }, kids);
+  const row = (kids, st) => h("div", { style: { display: 'flex', gap: 12, alignItems: 'center', minWidth: 0, ...st } }, kids);
+  const css = h("style", { key: 'css' }, PSTV_X_CSS);
+  if (v === 11) return h("div", null, css, row([cover, side([trig(44, 14), btnRow({ H: 44, R: 14 })])]), ghost({ H: 40, st: { marginTop: 6 } }));
+  if (v === 112) return h("div", null, css, row([cover, side([trig(44, 14), btnRow({ H: 44, seg: true }, { background: T.surface, borderRadius: 14, boxShadow: T.shadow, overflow: 'hidden' })])]), ghost({ H: 46, two: true, st: { marginTop: 6 } }));
+  if (v === 113) return h("div", { style: { background: T.surface, borderRadius: 24, boxShadow: T.shadow, overflow: 'hidden' } }, css,
+    row([cover, side([trig(40, 12, 17), ghost({ H: 42, two: true, pad: '0 2px 0 2px' })])], { padding: 12 }),
+    btnRow({ H: 54, seg: true, stack: true, label: true }, { borderTop: '0.5px solid rgba(60,60,67,0.16)' }));
+  if (v === 114) return h("div", { style: { display: 'flex', flexDirection: 'column', gap: 8 } }, css, trig(48, 16, 19), row([cover, ghost({ H: 70, two: true, lines: 2, st: { flex: 1 } })]), btnRow({ H: 48, R: 14, label: true }));
+  if (v === 115) return h("div", null, css, row([cover, side([trig(51, 14), ghost({ H: 51, two: true, fs: 18, pad: '0 4px 0 6px' })])]), btnRow({ H: 44, R: 999, label: true }, { marginTop: 8 }));
+  // ── second round (11 Dec 2026), all on A11's order ──
+  // A12: A11 tuned. Trigger row 52 tall with a 20 name; the same 12 above and below the title row, so it sits between the header and the cards on purpose.
+  if (v === 12) return h("div", { "data-xroot": "", style: {} }, css, row([cover, side([trig(52, 16, 20), btnRow({ H: 44, R: 14 })])]), ghost({ H: 36, st: { marginTop: 12 } }));
+  // A16: the title row gets the trigger row's shape: full width, a light tint of the trigger's colour, the same corners (16) and side padding, so its left and right edges line up with the rows above and the cards below
+  if (v === 16) return h("div", { "data-xroot": "", style: {} }, css, row([cover, side([trig(52, 16, 20), btnRow({ H: 44, R: 14 })])]),
+    ghost({ H: 36, pad: '0 12px 0 14px', st: { marginTop: 12, background: t.color + '1A', borderRadius: 16 } }));
+  // A17: A16 with the trigger 48, the buttons 48 and the title row 40
+  if (v === 17) return h("div", { "data-xroot": "", style: {} }, css, row([cover, side([trig(48, 20, 20), btnRow({ H: 48, R: 20 })])]),
+    ghost({ H: 40, pad: '0 12px 0 14px', st: { marginTop: 12, background: t.color + '1A', borderRadius: 20 } }));
+  // A18 (changed 11 Dec 2026, was a white row with a shadow): A17 with no background on the title row, just a thin border
+  if (v === 18) return h("div", { "data-xroot": "", style: {} }, css, row([cover, side([trig(48, 20, 20), btnRow({ H: 48, R: 20 })])]),
+    ghost({ H: 40, pad: '0 12px 0 14px', st: { marginTop: 12, borderRadius: 20, boxShadow: 'inset 0 0 0 1px rgba(60,60,67,0.18)' } }));
+  // A19: A17 with no background on the title row; the same side padding keeps its text and chevron in line with the trigger row's
+  // A19 (changed 11 Dec 2026, was no background): the title row is solid in the trigger's colour, the same as the trigger row (green, red for a reject, grey); white text
+  if (v === 19) return h("div", { "data-xroot": "", style: {} }, css, row([cover, side([trig(48, 20, 20), btnRow({ H: 48, R: 20 })])]),
+    ghost({ H: 40, solid: true, pad: '0 12px 0 14px', st: { marginTop: 12, borderRadius: 20, background: t.color } }));
+  // A20: A19 with the buttons split: icon and number on the left, chevron on the right
+  if (v === 20) return h("div", { "data-xroot": "", style: {} }, css, row([cover, side([trig(48, 20, 20), btnRow({ H: 48, R: 20, split: true })])]),
+    ghost({ H: 40, solid: true, pad: '0 12px 0 14px', st: { marginTop: 12, borderRadius: 20, background: t.color } }));
+  // A21 (B10): B9 with the title row first, then the cover with the trigger row and the buttons beside it
+  if (v === 21) return h("div", { "data-xroot": "", style: {} }, css,
+    ghost({ H: 40, solid: true, pad: '0 12px 0 14px', st: { marginBottom: 12, borderRadius: 20, background: t.color } }),
+    row([cover, side([trig(48, 20, 20), btnRow({ H: 48, R: 20, split: true })])]));
+  // A13: the three rows share one panel tinted with the trigger's colour; white buttons on it
+  if (v === 13) return h("div", { "data-xroot": "", style: { background: t.color + '21', borderRadius: 24, padding: '12px 12px 4px' } }, css,
+    row([cover, side([trig(48, 14, 19), btnRow({ H: 44, R: 12, white: true })])]), ghost({ H: 44, pad: '0 4px 0 4px' }));
+  // A14: one white card whose top edge is a band in the trigger's colour; the buttons and the title sit beside the cover
+  if (v === 14) return h("div", { "data-xroot": "", style: { background: T.surface, borderRadius: 24, boxShadow: T.shadow, overflow: 'hidden' } }, css,
+    trig(52, 0, 20, '0 16px 0 18px'), row([cover, side([btnRow({ H: 44, R: 14 }), ghost({ H: 44, two: true, pad: '0 2px 0 4px' })])], { padding: 12 }));
+  // A15: the top of the card is the trigger's colour itself (name set straight on it, white buttons); the title · ASIN row is the card's white foot
+  return h("div", { "data-xroot": "", style: { background: T.surface, borderRadius: 24, boxShadow: T.shadow, overflow: 'hidden' } }, css,
+    h("div", { style: { background: t.color, padding: 12 } }, row([cover, side([trig(44, 12, 21, '0 2px 0 2px', true), btnRow({ H: 44, R: 14, onColor: true })])])),
+    ghost({ H: 48, pad: '0 14px 0 16px' }));
+}
+// gap between the A11–A20 headers and the ASR row: 16 for the card versions (old A13–A15), 12 for the rest
+const pstvXGapBelow = l => { const x = PSTV_A7[l] && PSTV_A7[l].x; return x === 13 || x === 14 || x === 15 ? 16 : 12; };
+const pstvA6RowH = l => (PSTV_A7[l] && PSTV_A7[l].rowH) || PSTV_A6_ROW;
+const pstvA6Cover = l => (PSTV_A7[l] && PSTV_A7[l].cover) || PSTV_A6_COVER;
+// the block's height: the three rows, or the cover with the ASIN under it when that is taller (A9)
+const pstvA6BlockH = l => { const B = PSTV_A7[l]; if (!B) return PSTV_A6_ROW * 3 + PSTV_A6_GAP * 2; const rows = PSTV_A6_ROW * 2 + Math.max(PSTV_A6_ROW, B.h) + PSTV_A6_GAP * 2, fs = B.asinFs || 11.5; return Math.max(rows, pstvA6Cover(l)[1] + 5 + Math.ceil(fs * 1.25)); };
 const PSTV_A6_ROW = 40,
-  PSTV_A6_GAP = 6,
-  PSTV_A6_COVER = [74, 104],
+  PSTV_A6_GAP = 8,
+  PSTV_A6_COVER = [78, 110],
   PSTV_A6_PADTOP = 6,
-  PSTV_A6_COVER_GAP = 12; // 26 Nov: cover 74 × 104 (was 71 × 100); 16 from the screen edge on both sides; 12 visible between the cover and the rows // cover 71 × 100 since 26 Nov (was 64 × 90)
+  PSTV_A6_COVER_GAP = 16; // 26 Nov (later): row gaps 8, cover 78 × 110, 16 between cover and rows (were 6, 74 × 104, 12) // 26 Nov: cover 74 × 104 (was 71 × 100); 16 from the screen edge on both sides; 12 visible between the cover and the rows // cover 71 × 100 since 26 Nov (was 64 × 90)
 // The A6 third row on small phones (26 Nov 2026): only when its contents don't fit, step down until they do —
 //   1) gaps 12 → 8 (ASIN → first icon and number → next icon)   2) ASIN 16 → 14   3) gaps 8 → 6 and the row's inner gap 8 → 6.
 // Pro and Pro Max never step down. Set as CSS variables on a wrapper that takes no space (display: contents).
@@ -71693,7 +71964,7 @@ const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
   "proScanDots": "asinR",
   "device": "pro",
   "result": "found",
-  "proScanLayout": "a6"
+  "proScanLayout": "a21"
 } /*EDITMODE-END*/;
 // Device (Tweaks): the phone's size in points
 const BZ_DEVICES = {
@@ -71741,6 +72012,38 @@ window.__bzStart = START_VIEW;
 
 // On the phone test (window.PSTV_PHONE) the whole app fills the real screen: no drawn phone, no Tweaks panel.
 const BZ_ON_PHONE = !!window.PSTV_PHONE;
+// Phone test picker (11 Dec 2026): hold the New item button → "Test settings". Choices are saved on this phone only (key bzphone.tweaks);
+// "Default" removes the choice, so the phone follows the default built in at deploy time again. Add a row here to make another tweak switchable on the phone.
+const BZ_PHONE_KEY = 'bzphone.tweaks';
+const BZ_PHONE_TWEAKS = [
+  { k: 'proScanLayout', label: 'Top layout', opts: [['orig', 'Org'], ['a4', 'B3'], ['a6', 'B4'], ['a7', 'B5'], ['a17', 'B6'], ['a18', 'B7'], ['a19', 'B8'], ['a20', 'B9'], ['a21', 'B10']] },
+  { k: 'result', label: 'Result', opts: [['found', 'Found'], ['offline', 'Offline'], ['nolisting', 'Unlisted'], ['invalid', 'Invalid'], ['random', 'Random']] }];
+function bzPhoneTweaks() { try { const v = JSON.parse(localStorage.getItem(BZ_PHONE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
+function bzSetPhoneTweak(k, v) { const c = bzPhoneTweaks(); if (v == null) delete c[k]; else c[k] = v; try { localStorage.setItem(BZ_PHONE_KEY, JSON.stringify(c)); } catch (e) {} window.dispatchEvent(new CustomEvent('bz:phone-tweaks')); }
+if (BZ_ON_PHONE) window.PSTV_PHONE.onHoldNew = () => window.dispatchEvent(new CustomEvent('bz:phone-menu'));
+function BzPhoneTweaks({ tweaks }) {
+  const [open, setOpen] = React.useState(false);
+  const openAt = React.useRef(0);
+  React.useEffect(() => { const on = () => { openAt.current = Date.now(); setOpen(true); }; window.addEventListener('bz:phone-menu', on); return () => window.removeEventListener('bz:phone-menu', on); }, []);
+  const mine = bzPhoneTweaks();
+  const chip = (on, label, onClick, key) => React.createElement("button", { key: key, type: "button", onClick: onClick,
+    style: { height: 40, minWidth: 52, padding: '0 14px', borderRadius: 20, border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 15, fontWeight: 600,
+      background: on ? '#0B0B0F' : 'rgba(118,118,128,0.12)', color: on ? '#fff' : '#1C1C1E' } }, label);
+  return React.createElement(React.Fragment, null,
+    React.createElement("div", { onClick: () => { if (Date.now() - openAt.current > 500) setOpen(false); } /* the finger that held the button lifts onto this layer: that lift must not close it */, style: { position: 'fixed', inset: 0, zIndex: 9000, background: 'rgba(0,0,0,0.32)', opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none', transition: 'opacity .25s' } }),
+    React.createElement("div", { style: { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 9001, background: '#F2F2F7', borderRadius: '24px 24px 0 0', padding: '10px 18px calc(22px + env(safe-area-inset-bottom))',
+        transform: open ? 'translateY(0)' : 'translateY(105%)', transition: 'transform .34s cubic-bezier(.32,.72,0,1)', boxShadow: '0 -8px 30px rgba(0,0,0,0.18)', fontFamily: '-apple-system, "SF Pro Text", system-ui, sans-serif' } },
+      React.createElement("div", { style: { width: 36, height: 5, borderRadius: 3, background: 'rgba(60,60,67,0.3)', margin: '0 auto 12px' } }),
+      React.createElement("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 } },
+        React.createElement("span", { style: { fontSize: 20, fontWeight: 700, color: '#0B0B0F' } }, "Test settings"),
+        React.createElement("button", { type: "button", onClick: () => setOpen(false), style: { height: 36, padding: '0 14px', borderRadius: 18, border: 'none', background: 'transparent', color: '#0A84FF', fontFamily: 'inherit', fontSize: 16, fontWeight: 600, cursor: 'pointer' } }, "Done")),
+      BZ_PHONE_TWEAKS.map(T => React.createElement("div", { key: T.k, style: { marginTop: 14 } },
+        React.createElement("div", { style: { fontSize: 13, fontWeight: 600, color: '#8E8E93', margin: '0 2px 8px' } }, T.label, mine[T.k] != null ? '' : ' · following the default'),
+        React.createElement("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+          chip(mine[T.k] == null, 'Default (' + ((T.opts.find(o => o[0] === TWEAK_DEFAULTS[T.k]) || [0, TWEAK_DEFAULTS[T.k]])[1]) + ')', () => bzSetPhoneTweak(T.k, null), 'def'),
+          T.opts.map(o => chip(mine[T.k] === o[0], o[1], () => { bzSetPhoneTweak(T.k, o[0]); if (T.k === 'result') setTimeout(() => window.dispatchEvent(new CustomEvent('bz:new-item')), 60); }, o[0]))))),
+      React.createElement("div", { style: { marginTop: 16, fontSize: 12.5, color: '#8E8E93', lineHeight: 1.35 } }, "Saved on this phone only. Hold the New item button to open this again.")));
+}
 function BzBareFrame({
   children
 }) {
@@ -72158,31 +72461,10 @@ function BookzyTweaks({
     onChange: v => setTweak('proScanTop', v)
   }), /*#__PURE__*/React.createElement(TweakRadio, {
     label: "Top layout",
-    info: "How the top of the Pro Scan page is arranged (V3 only). Original: trigger, title and flags beside the cover, history as dots. A1: trigger on its own row above. A2: bigger cover with the ASIN and history under it. A3: A2's cover, with the ASIN and history as a row after the title. A4: the ASIN and history as a bordered pill centred under the ASR row, tags without a background. A5: A4 with the pill after the Buy Box cards. A6: trigger, title, then the ASIN, history and flags as icon + number in one row that opens Compliance checks. In A1, A3, A4 and A5, tapping the ASIN and history scrolls to Yours. A1 to A6 show history as tags with an icon and a number.",
+    info: "How the top of the Pro Scan page is arranged (V3 only). Renamed 11 Dec 2026 (old names in brackets). Org: trigger, title and flags beside the cover, history as dots. (B1 and B2 were removed on 11 Dec 2026; their code is kept.) B3 (A4): the ASIN and history as a bordered pill under the ASR row. B4 (A6): trigger, title, then the ASIN, history and flags as icon + number in one row that opens Compliance checks. B5 (A7): the ASIN under the cover; stock, sales and flags as three glass buttons. B6 (A17): a 48 trigger row, stock / sales / flags as filled buttons beside the cover, then title and ASIN in a row tinted with the trigger colour (rows 48, 48, 40; corners: cover 12, header 20). B7 (A18): B6 with the title row only outlined. B8 (A19): B6 with the title row solid in the trigger colour. B9 (A20): B8 with each button's value on the left and its chevron on the right. B10: B9 with the title and ASIN row moved to the top, above the cover.",
     value: tweaks.proScanLayout || 'orig',
     segments: true,
-    options: [{
-      value: 'orig',
-      label: 'Orig'
-    }, {
-      value: 'a1',
-      label: 'A1'
-    }, {
-      value: 'a2',
-      label: 'A2'
-    }, {
-      value: 'a3',
-      label: 'A3'
-    }, {
-      value: 'a4',
-      label: 'A4'
-    }, {
-      value: 'a5',
-      label: 'A5'
-    }, {
-      value: 'a6',
-      label: 'A6'
-    }],
+    options: [{ value: 'orig', label: 'Org' }, { value: 'a4', label: 'B3' }, { value: 'a6', label: 'B4' }, { value: 'a7', label: 'B5' }, { value: 'a17', label: 'B6' }, { value: 'a18', label: 'B7' }, { value: 'a19', label: 'B8' }, { value: 'a20', label: 'B9' }, { value: 'a21', label: 'B10' }],
     onChange: v => setTweak('proScanLayout', v)
   }));
 }
@@ -72243,8 +72525,12 @@ function App() {
   };
   const [tweaksSaved, setTweak] = useTweaks(TWEAK_DEFAULTS);
   // phone test: it has no Tweaks panel, so it always uses the defaults built in at deploy time (choices saved on the phone by older builds are ignored)
+  // 11 Dec 2026: the phone has its own small picker (hold the New item button), so trying another layout needs no new deploy; "Default" follows the build
+  const [phoneTw, setPhoneTw] = React.useState(bzPhoneTweaks);
+  React.useEffect(() => { const on = () => setPhoneTw(bzPhoneTweaks()); window.addEventListener('bz:phone-tweaks', on); return () => window.removeEventListener('bz:phone-tweaks', on); }, []);
   const tweaks = BZ_ON_PHONE ? {
-    ...TWEAK_DEFAULTS
+    ...TWEAK_DEFAULTS,
+    ...phoneTw
   } : tweaksSaved;
   // first visit in this browser: start from the shared defaults as soon as they arrive
   const firstApplied = React.useRef(false);
@@ -72297,9 +72583,9 @@ function App() {
   window.__bzTweaks = {
     ...tweaks
   };
-  if (BZ_ON_PHONE) return /*#__PURE__*/React.createElement(Phone, {
+  if (BZ_ON_PHONE) return /*#__PURE__*/React.createElement(React.Fragment, null, React.createElement(Phone, {
     tweaks: tweaks
-  }); // phone test: the app itself, edge to edge
+  }), React.createElement(BzPhoneTweaks, { tweaks: tweaks })); // phone test: the app itself, edge to edge, plus the test picker
   return /*#__PURE__*/React.createElement("div", {
     style: {
       width: '100%',
