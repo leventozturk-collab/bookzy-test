@@ -24363,9 +24363,9 @@ function EmptyCardLine({
       alignItems: 'center',
       gap: 10,
       fontFamily: TOKENS.font,
-      fontSize: 14.5,
+      fontSize: 16,
       fontWeight: 500,
-      color: TOKENS.textTertiary,
+      color: '#6C6C70',
       letterSpacing: -0.1
     }
   }, /*#__PURE__*/React.createElement("span", {
@@ -24373,7 +24373,7 @@ function EmptyCardLine({
       fontFamily: TOKENS.fontDisplay,
       fontSize: 18,
       fontWeight: 700,
-      color: TOKENS.textTertiary
+      color: '#6C6C70'
     }
   }, "\u2014"), /*#__PURE__*/React.createElement("span", null, children));
 }
@@ -31820,6 +31820,12 @@ const LSERIES = {
     color: '#E5179B',
     colorDark: '#FF4FB8'
   },
+  usedbb: {
+    label: 'Used BB',
+    kind: 'price',
+    color: '#A5A5AE',
+    colorDark: '#8E8E98'
+  },
   sr: {
     label: 'SR',
     kind: 'rank',
@@ -31845,7 +31851,7 @@ const LSERIES = {
     colorDark: '#D6D6DE'
   }
 };
-const LORDER = ['newbb', 'sr', 'amz', 'new', 'used'];
+const LORDER = ['newbb', 'usedbb', 'sr', 'amz', 'new', 'used'];
 const LN = 365; // one year of daily samples
 function lMulberry(a) {
   return function () {
@@ -31919,8 +31925,18 @@ const LDATA = (() => {
     us.push(u);
     h3--;
   }
+  // Used Buy Box (29 Dec 2026): a little above the lowest used price, with its own generator so the other lines keep their shape
+  const r2 = lMulberry(20261229), ub = [];
+  let ug = 0.05, h4 = 0;
+  for (let i = 0; i < LN; i++) {
+    if (h4 <= 0) { ug = 0.035 + r2() * 0.07; h4 = 6 + Math.floor(r2() * 14); }
+    ub.push(lClamp(us[i] + ug, 0.08, 0.34));
+    h4--;
+  }
+  for (let i = 268; i <= 276; i++) ub[i] = null; // nobody had the Buy Box
   return {
     newbb: bb,
+    usedbb: ub,
     sr,
     amz,
     new: nw,
@@ -32040,6 +32056,7 @@ function LSChart({
   range = '6m',
   visible = {
     newbb: true,
+    usedbb: true,
     sr: true,
     amz: true,
     new: true,
@@ -32083,7 +32100,7 @@ function LSChart({
       });
     }
   }
-  const seriesOrder = ['sr', 'used', 'new', 'amz', 'newbb']; // back -> front
+  const seriesOrder = ['sr', 'usedbb', 'used', 'new', 'amz', 'newbb']; // back -> front
 
   const ref = React.useRef(null);
   const handleMove = e => {
@@ -32257,7 +32274,7 @@ function LSChart({
 function lReadAt(idx, visible) {
   if (idx == null) return null;
   const rows = [];
-  ['newbb', 'amz', 'new', 'used'].forEach(k => {
+  ['newbb', 'usedbb', 'amz', 'new', 'used'].forEach(k => {
     if (!visible[k]) return;
     rows.push({
       k,
@@ -32769,6 +32786,7 @@ function LandscapeChartView({
   const _range = React.useState('6m');
   const _visible = React.useState({
     newbb: true,
+    usedbb: true,
     sr: true,
     amz: true,
     new: true,
@@ -34215,7 +34233,9 @@ function KeepaCompactSheet({
 const KEEPA_PREF_KEY = 'bookzy.keepaPrefs2'; // renamed 19 Nov 2026 so the new default (Lowest used price off) reaches everyone
 function keepaGetPrefs() {
   try {
-    return JSON.parse(localStorage.getItem(KEEPA_PREF_KEY)) || {};
+    const p = JSON.parse(localStorage.getItem(KEEPA_PREF_KEY)) || {};
+    if (p.visible && p.visible.usedbb === undefined) p.visible = { ...p.visible, usedbb: true }; // saved before the Used Buy Box line existed
+    return p;
   } catch (e) {
     return {};
   }
@@ -34233,6 +34253,7 @@ function KeepaHistory({
   const [range, setRange] = React.useState(saved.range || '6m');
   const [visible, setVisible] = React.useState(saved.visible || {
     newbb: true,
+    usedbb: true,
     sr: true,
     amz: true,
     new: true,
@@ -34803,6 +34824,7 @@ function useKeepaChart(opts) {
   const [range, setRange] = React.useState(saved.range || '6m');
   const [visible, setVisible] = React.useState(saved.visible || {
     newbb: true,
+    usedbb: true,
     sr: true,
     amz: true,
     new: true,
@@ -35643,7 +35665,7 @@ function PSStats({
       fontSize: "12px",
       fontWeight: "600"
     }
-  }, c.key === 'profit' && channel ? `Profit (${channel === 'fba' ? 'F' : 'M'})` : c.label), /*#__PURE__*/React.createElement("div", {
+  }, c.key === 'profit' && channel ? pfChLabel(channel) : c.label), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 4,
       height: 25,
@@ -37579,9 +37601,10 @@ const PF_PREF_KEY = 'bookzy.profitPref';
 const PF_PREF_LABEL = {
   channel: 'By channel',
   fba: 'Always FBA',
-  fbm: 'Always FBM'
+  fbm: 'Always FBM',
+  both: 'Both'
 };
-const PF_PREF_OPTS = [['channel', 'By channel', 'Match the channel of the offer you select. FN or FU offers (FBA New / FBA Used) show FBA profit; MN or MU offers (Merchant New / Merchant Used) show FBM profit. Recommended for most sellers.'], ['fba', 'Always FBA', 'Always show profit using FBA costs on the scan screen, no matter which offer’s channel you have selected.'], ['fbm', 'Always FBM', 'Always show profit using FBM costs on the scan screen, no matter which offer’s channel you have selected.']];
+const PF_PREF_OPTS = [['channel', 'By channel', 'Match the channel of the offer you select. FN or FU offers (FBA New / FBA Used) show FBA profit; MN or MU offers (Merchant New / Merchant Used) show FBM profit. Recommended for most sellers.'], ['fba', 'Always FBA', 'Always show profit using FBA costs on the scan screen, no matter which offer’s channel you have selected.'], ['fbm', 'Always FBM', 'Always show profit using FBM costs on the scan screen, no matter which offer’s channel you have selected.'], ['both', 'Both', 'Show FBA and FBM profit side by side on the scan screen.']];
 function pfFmt(n) {
   return (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
 }
@@ -37605,6 +37628,11 @@ function pfCalc(sell, buy) {
 const PS_BUY_DEFAULT = 3.00; // buy cost used for the headline profit (matches the sheet default)
 const PF_FBA_COLOR = '#3E63DD',
   PF_FBM_COLOR = PS_ORANGE;
+// "Profit (F)" / "Profit (M)": the letter with its parentheses in the channel's colour, FBA blue and FBM orange, as in the Profit sheet (29 Dec 2026)
+function pfChLabel(ch) {
+  const m = ch === 'fbm';
+  return React.createElement(React.Fragment, null, 'Profit ', React.createElement("span", { "data-pf-ch": m ? 'M' : 'F', style: { color: m ? PF_FBM_COLOR : PF_FBA_COLOR, fontWeight: 600 } }, m ? '(M)' : '(F)'));
+}
 function pfGetPref() {
   try {
     return localStorage.getItem(PF_PREF_KEY) || 'channel';
@@ -37862,14 +37890,7 @@ function PSProfitSheet({
       overflowY: 'auto',
       padding: '0 16px 28px'
     }
-  }, /*#__PURE__*/React.createElement("p", {
-    style: {
-      margin: '0 2px 14px',
-      fontSize: 13.5,
-      lineHeight: 1.5,
-      color: sub
-    }
-  }, "On the scan screen we show a single Profit figure. Choose which channel\u2019s costs it uses."), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("div", {
     style: {
       background: '#fff',
       borderRadius: TOKENS.radius.xl,
@@ -38421,6 +38442,8 @@ function psPulseYours(sc, which) {
 const PS_FLAG_TOAST_MS = 5500; // 20 Nov: a little longer (was 4.5 s)
 const PS_PILL_CSS = `@keyframes ps-pill-in{from{clip-path:inset(0 58px round 24px);opacity:.4}to{clip-path:inset(0 0 round 24px);opacity:1}}
 @keyframes ps-pill-out{from{clip-path:inset(0 0 round 24px);opacity:1}to{clip-path:inset(0 58px round 24px);opacity:0}}
+@keyframes ps-note-in{from{transform:translateY(36px) scale(.94);opacity:0}to{transform:none;opacity:1}}
+@keyframes ps-note-out{from{transform:none;opacity:1}to{transform:translateY(24px) scale(.95);opacity:0}}
 @keyframes ps-pill-txt{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes ps-pill-ring{from{stroke-dashoffset:0}to{stroke-dashoffset:88}}`;
 // Exit when the timer runs out (tweak "Flags toast exit"):
@@ -38618,7 +38641,8 @@ function psFlyToFlags(badge, exitKey, onFail) {
 // and when the timer ran out the button answers with a ring and a pop. It scrolls with the page because it lives inside the row. 7.5 s (was 5.5 s).
 const PS_FLAG_TOAST_TOP_MS = 7500;
 // the top toast is used by the V3 layouts of the A6 family (A6–A10); every other layout keeps the bottom pill
-const psTopToast = () => { const t = window.__bzTweaks || {}; return t.proScanTop === 'v3' && typeof PSTV_A6S !== 'undefined' && !!PSTV_A6S[t.proScanLayout]; };
+const PS_TOAST_AT_TOP = false; // 29 Dec 2026: the notice is at the bottom again for every layout, and bigger; the top one stays in the code
+const psTopToast = () => { if (!PS_TOAST_AT_TOP) return false; const t = window.__bzTweaks || {}; return t.proScanTop === 'v3' && typeof PSTV_A6S !== 'undefined' && !!PSTV_A6S[t.proScanLayout]; };
 function PSFlagToastTop({ flags, host, onClose, onOpen, startAt = 0 }) {
   const [geo, setGeo] = React.useState(null);
   const pill = React.useRef(null), state = React.useRef({ out: false }), timer = React.useRef(0);
@@ -38708,9 +38732,9 @@ function PSFlagToast({
       left: 16,
       right: 16,
       bottom: 26,
-      height: 48,
+      height: 84,
       zIndex: 32,
-      borderRadius: 24,
+      borderRadius: 28,
       cursor: 'pointer',
       background: 'rgba(28,28,30,0.95)',
       boxShadow: '0 2px 8px rgba(15,15,20,0.14), 0 12px 30px rgba(15,15,20,0.22)',
@@ -38718,10 +38742,10 @@ function PSFlagToast({
       fontFamily: TOKENS.font,
       display: 'flex',
       alignItems: 'center',
-      gap: 8,
-      padding: '0 4px 0 8px',
+      gap: 10,
+      padding: '0 14px 0 14px',
       boxSizing: 'border-box',
-      animation: out ? 'ps-pill-out .28s cubic-bezier(.4,0,.6,1) forwards' : 'ps-pill-in .42s cubic-bezier(.2,.9,.3,1) both'
+      animation: out ? 'ps-note-out .28s cubic-bezier(.4,0,.6,1) forwards' : 'ps-note-in .42s cubic-bezier(.2,.9,.3,1) both'
     }
   }, /*#__PURE__*/React.createElement("style", null, PS_PILL_CSS), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -38729,7 +38753,7 @@ function PSFlagToast({
       minWidth: 0,
       display: 'flex',
       alignItems: 'center',
-      gap: 10,
+      gap: 14,
       animation: out ? 'none' : 'ps-pill-txt .3s ease-out .12s both',
       opacity: out ? 0 : undefined,
       transition: 'opacity .12s'
@@ -38740,17 +38764,17 @@ function PSFlagToast({
     style: {
       display: 'inline-flex',
       alignItems: 'center',
-      gap: 5,
-      height: 32,
-      padding: '0 11px 0 9px',
-      borderRadius: 16,
+      gap: 7,
+      height: 56,
+      padding: '0 15px 0 13px',
+      borderRadius: 18,
       background: amber,
       color: '#1C1C1E',
       flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement("svg", {
-    width: "15",
-    height: "13",
+    width: "24",
+    height: "22",
     viewBox: "0 0 24 22",
     fill: "none"
   }, /*#__PURE__*/React.createElement("path", {
@@ -38768,7 +38792,7 @@ function PSFlagToast({
     fill: amber
   })), /*#__PURE__*/React.createElement("span", {
     style: {
-      fontSize: 15,
+      fontSize: 24,
       fontWeight: 800,
       fontVariantNumeric: 'tabular-nums',
       lineHeight: 1
@@ -38777,14 +38801,17 @@ function PSFlagToast({
     style: {
       flex: 1,
       minWidth: 0,
-      fontSize: 14.5,
-      fontWeight: 600,
-      color: 'rgba(255,255,255,0.92)',
+      fontSize: 18,
+      lineHeight: '23px',
+      fontWeight: 650,
+      letterSpacing: -0.2,
+      color: '#fff',
       overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap'
+      display: '-webkit-box',
+      WebkitLineClamp: 2,
+      WebkitBoxOrient: 'vertical'
     }
-  }, flags.join(' \u00b7 ')), /*#__PURE__*/React.createElement("svg", {
+  }, flags.map(f => String(f).replace(/ /g, '\u00a0')).join('\u00a0\u00b7 ')), /*#__PURE__*/React.createElement("svg", {
     width: "8",
     height: "13",
     viewBox: "0 0 8 13",
@@ -38861,8 +38888,9 @@ function PSBar({
   mode,
   onChangeMode,
   onRenew,
-  away
-}) {
+  away,
+  asin
+}) { // asin (B4.5): a small grey second line under the number, only in the full-size bar
   // away: the flags toast has taken the bar's place
   const filled = !!searchParam;
   const [modeMenu, setModeMenu] = React.useState(false);
@@ -39015,6 +39043,7 @@ function PSBar({
     style: {
       flex: 1,
       minWidth: 0,
+      margin: filled && asin && !collapsed ? '0 -9px' : 0, // B4.5: room for the whole ASIN on small phones
       textAlign: 'center',
       fontSize: collapsed ? 13 : filled ? 14.5 : 15,
       fontWeight: 600,
@@ -39026,7 +39055,20 @@ function PSBar({
       textOverflow: 'ellipsis',
       transition: `font-size 0.44s ${ease}`
     }
-  }, filled ? searchParam : 'Search'), collapsed ? /*#__PURE__*/React.createElement("span", {
+  }, filled ? searchParam : 'Search', filled && asin && !collapsed && /*#__PURE__*/React.createElement("span", {
+    "data-bar-asin": "",
+    style: {
+      display: 'block',
+      marginTop: 1,
+      fontSize: 11,
+      lineHeight: '13px',
+      fontWeight: 500,
+      letterSpacing: 0.2,
+      color: '#8E8E93',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis'
+    }
+  }, asin)), collapsed ? /*#__PURE__*/React.createElement("span", {
     style: {
       paddingLeft: 8,
       display: 'flex',
@@ -39980,23 +40022,25 @@ function PSStackCard({
   // Z1.1a (from Yours Card Layouts): left = "N in stock" / "Last sold" with channel + condition tucked right under it,
   // then "N more SKUs →" / "N more sales →" (no dots) a little apart; right = price, then Min / Max. Everything else as above.
   const z11Card = z11 ? (() => {
+    // 29 Dec 2026, readability: channel 15, condition 16, date 16, Min / Max 15, "N more" 15, fact 19, price 21; dark greys instead of light ones; FBM a deeper orange
+    const INK = '#1C1C1E', INK2 = '#48484A', chC = l.channel === 'FBM' ? '#C26A00' : ch.fg;
     const condTxt = String(l.condition || '').toLowerCase().replace(/^\w/, a => a.toUpperCase());
     const mmPart = (k, v) => /*#__PURE__*/React.createElement(React.Fragment, {
       key: k
     }, /*#__PURE__*/React.createElement("span", {
       style: {
-        fontSize: 12,
+        fontSize: 15,
         fontWeight: 500,
         lineHeight: 1.25,
-        color: v != null ? gray2 : gray2,
+        color: '#6C6C70',
         whiteSpace: 'nowrap'
       }
     }, k), /*#__PURE__*/React.createElement("span", {
       style: {
-        fontSize: 12,
-        fontWeight: 500,
+        fontSize: 15,
+        fontWeight: 600,
         lineHeight: 1.25,
-        color: v != null ? gray : gray2,
+        color: v != null ? INK : gray,
         textAlign: 'right',
         fontVariantNumeric: 'tabular-nums',
         whiteSpace: 'nowrap'
@@ -40038,8 +40082,8 @@ function PSStackCard({
         alignItems: 'baseline',
         gap: 7,
         fontFamily: T.fontDisplay,
-        fontSize: 16.5,
-        fontWeight: 650,
+        fontSize: 19,
+        fontWeight: 700,
         letterSpacing: -0.2,
         color: T.text,
         fontVariantNumeric: 'tabular-nums',
@@ -40049,30 +40093,31 @@ function PSStackCard({
     }, kind === 'sales' ? /*#__PURE__*/React.createElement(React.Fragment, null, "Last sold", /*#__PURE__*/React.createElement("span", {
       style: {
         fontFamily: T.font,
-        fontSize: 13,
+        fontSize: 16,
         fontWeight: 500,
-        letterSpacing: 0,
-        color: gray
+        letterSpacing: -0.1,
+        color: INK2
       }
     }, soldDate)) : `${l.quantity} in stock`)), /*#__PURE__*/React.createElement("span", {
       style: {
         display: 'inline-flex',
         alignItems: 'baseline',
-        gap: 6
+        gap: 7,
+        marginTop: 5
       }
     }, /*#__PURE__*/React.createElement("span", {
       style: {
-        fontSize: 11,
+        fontSize: 15,
         fontWeight: 700,
-        letterSpacing: 0.8,
+        letterSpacing: 0.3,
         textTransform: 'uppercase',
         lineHeight: 1.1,
         whiteSpace: 'nowrap',
-        color: ch.fg
+        color: chC
       }
     }, l.channel), /*#__PURE__*/React.createElement("span", {
       style: {
-        fontSize: 12.5,
+        fontSize: 16,
         fontWeight: 600,
         lineHeight: 1.1,
         whiteSpace: 'nowrap',
@@ -40080,7 +40125,7 @@ function PSStackCard({
       }
     }, condTxt)), more && /*#__PURE__*/React.createElement("div", {
       style: {
-        marginTop: 14,
+        marginTop: 11,
         minHeight: 24,
         display: 'flex',
         alignItems: 'center'
@@ -40089,22 +40134,22 @@ function PSStackCard({
       style: {
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 5,
-        fontSize: 12,
+        gap: 7,
+        fontSize: 15,
         fontWeight: 600,
-        color: gray,
+        color: INK2,
         whiteSpace: 'nowrap',
         lineHeight: 1.2
       }
     }, moreWords, /*#__PURE__*/React.createElement("svg", {
-      width: "10",
-      height: "10",
-      viewBox: "0 0 11 11",
+      width: "8",
+      height: "13",
+      viewBox: "0 0 8 13",
       fill: "none"
     }, /*#__PURE__*/React.createElement("path", {
-      d: "M2 5.5h7m-3-3l3 3-3 3",
-      stroke: gray,
-      strokeWidth: "1.8",
+      d: "M1.5 1.5l5 5-5 5",
+      stroke: INK2,
+      strokeWidth: "2",
       strokeLinecap: "round",
       strokeLinejoin: "round"
     }))))), /*#__PURE__*/React.createElement("div", {
@@ -40123,7 +40168,7 @@ function PSStackCard({
     }, /*#__PURE__*/React.createElement("span", {
       style: {
         fontFamily: T.fontDisplay,
-        fontSize: 19.5,
+        fontSize: 21,
         fontWeight: 700,
         letterSpacing: -0.36,
         color: T.text,
@@ -40132,7 +40177,7 @@ function PSStackCard({
       }
     }, m(kind === 'sales' ? l.salePrice : l.currentPrice))), /*#__PURE__*/React.createElement("div", {
       style: {
-        marginTop: 3
+        marginTop: 5
       }
     }, /*#__PURE__*/React.createElement("span", {
       style: {
@@ -40526,22 +40571,24 @@ function PSZBBTiles({
   r24
 }) {
   // r24: 24px corners and a 16px gap, like the ASR / Profit row
+  const INK = '#1C1C1E', INK2 = '#48484A'; // 29 Dec 2026, readability: label 12.5, lowest and highest 16 in black, track 6 with a 14 dot (were 11, 12.5 grey, 5 and 12)
   const tile = (label, b, color) => {
     const pos = Math.max(0, Math.min(1, (b.current - b.min) / (b.max - b.min || 1)));
     const valSt = {
       fontFamily: TOKENS.fontDisplay,
-      fontSize: 21,
+      fontSize: r24 && b.current >= 100 ? 19 : 21,
       fontWeight: 700,
       letterSpacing: -0.4,
       color,
       fontVariantNumeric: 'tabular-nums'
     };
     const labSt = {
-      fontSize: 11,
+      fontSize: r24 ? 12.5 : 11,
       fontWeight: 700,
-      letterSpacing: 0.6,
+      letterSpacing: r24 ? 0.3 : 0.6,
       textTransform: 'uppercase',
-      color: TOKENS.textSecondary
+      whiteSpace: 'nowrap',
+      color: r24 ? INK2 : TOKENS.textSecondary
     };
     return /*#__PURE__*/React.createElement("div", {
       style: {
@@ -40574,7 +40621,7 @@ function PSZBBTiles({
       "aria-hidden": "true",
       style: {
         ...valSt,
-        marginTop: 0,
+        marginTop: r24 ? -6 : 0,
         visibility: 'hidden'
       }
     }, pszM(b.current))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
@@ -40607,12 +40654,12 @@ function PSZBBTiles({
           boxShadow: '0 0 0 2.5px #fff'
         }
       }));
-      const d = V.dot;
+      const d = r24 ? 14 : V.dot, tr = r24 ? 6 : 5;
       return /*#__PURE__*/React.createElement("div", {
         style: {
           marginTop: 7,
           position: 'relative',
-          height: 5,
+          height: tr,
           borderRadius: 3,
           background: 'rgba(118,118,128,0.16)'
         }
@@ -40624,12 +40671,12 @@ function PSZBBTiles({
           bottom: 0,
           width: `${pos * 100}%`,
           borderRadius: 3,
-          background: color + '4D' /* the card's colour at 30% */
+          background: color + (r24 ? '80' : '4D') /* the card's colour at 50% (30% before 29 Dec 2026) */
         }
       }), /*#__PURE__*/React.createElement("span", {
         style: {
           position: 'absolute',
-          top: (5 - d) / 2,
+          top: (tr - d) / 2,
           left: `calc(${pos * 100}% - ${d / 2}px)`,
           width: d,
           height: d,
@@ -40642,10 +40689,11 @@ function PSZBBTiles({
         marginTop: 11,
         display: 'flex',
         justifyContent: 'space-between',
-        fontSize: 12.5,
-        lineHeight: '14px',
+        fontSize: r24 ? 16 : 12.5,
+        lineHeight: r24 ? '19px' : '14px',
         fontWeight: 600,
-        color: TOKENS.textSecondary,
+        letterSpacing: r24 ? -0.2 : 0,
+        color: r24 ? INK : TOKENS.textSecondary,
         fontVariantNumeric: 'tabular-nums'
       }
     }, /*#__PURE__*/React.createElement("span", null, pszM(b.min)), /*#__PURE__*/React.createElement("span", null, pszM(b.max))));
@@ -40722,6 +40770,7 @@ function PSKChart({
   range = '6m',
   visible = {
     newbb: true,
+    usedbb: true,
     sr: true,
     amz: true,
     new: true,
@@ -40779,7 +40828,8 @@ function PSKChart({
       });
     }
   }
-  const seriesOrder = ['sr', 'used', 'new', 'amz', 'newbb']; // back -> front
+  if (monthTicks.length > 8 && innerW / monthTicks.length < 34) monthTicks.forEach((m, k) => { if (k % 2) m.label = ''; }); // 12 months in the card: name every second month, the grid lines stay
+  const seriesOrder = ['sr', 'usedbb', 'used', 'new', 'amz', 'newbb']; // back -> front
 
   const ref = React.useRef(null);
   const handleMove = e => {
@@ -41083,6 +41133,7 @@ function pskSoftUnits(v) {
 // short names on the chart: in the legend, and under the values while touching it. The long names are in Chart settings.
 const PSK_SHORT = {
   newbb: 'NBB',
+  usedbb: 'UBB',
   sr: 'SR',
   amz: 'AMZ',
   new: 'New',
@@ -41818,7 +41869,7 @@ function PSKChartCard({
   w
 }) {
   const e = keepa.ext;
-  const range = e.range === '3m' ? '3m' : '6m';
+  const range = e.range === '3m' || e.range === '1y' ? e.range : '6m'; // 12 months added 23 Dec 2026
   const [hoverIdx, setHoverIdx] = React.useState(null);
   React.useEffect(() => {
     setHoverIdx(null);
@@ -42090,14 +42141,22 @@ function ProScanPage({
   // Playground artifact: the last scanned item is shared between Playground and Release (and survives switching), so the page never opens empty after the first scan
   const shareScan = !layoutOptsIn && !initialResult && !initialNf;
   const [startRes] = React.useState(() => initialResult || (camStart ? psGenerateResult() : null) || (shareScan ? psLoadSharedScan() : null) || (shareScan && window.__bzSee ? psGenerateResult() : null)); // a "See it" link never opens on an empty page
-  const [result, setResult] = React.useState(startRes);
+  const [resultRaw, setResult] = React.useState(startRes);
+  const [usedCond] = window.useBzPref('offersUsedCond', 'all');
+  const result = React.useMemo(() => psFilterUsed(resultRaw, usedCond), [resultRaw, usedCond]); // what the page shows; the effects below follow the scan itself (resultRaw)
+  const usedCondRef = React.useRef(usedCond);
+  React.useEffect(() => { // the offers moved up: a picked used price may be another offer now
+    if (usedCondRef.current === usedCond) return;
+    usedCondRef.current = usedCond;
+    setSel(x => x && /^(MU|FU)-/.test(x.id || '') ? psInitSel(result) : x);
+  }, [usedCond]);
   // nothing found (not found / offline / no listing / invalid): shown instead of the page until the next item
   const [nf, setNf] = React.useState(initialNf || null);
-  const prevResRef = React.useRef(result);
+  const prevResRef = React.useRef(resultRaw);
   React.useEffect(() => {
-    if (result && result !== prevResRef.current) setNf(null);
-    prevResRef.current = result;
-  }, [result]);
+    if (resultRaw && resultRaw !== prevResRef.current) setNf(null);
+    prevResRef.current = resultRaw;
+  }, [resultRaw]);
   const nfStyle = nfStyleIn || 'sheet6'; // not-found states: V6 card overlay (decided 17 Nov 2026)
   const nfSheet = /^sheet/.test(nfStyle); // card overlays: the previous result stays behind
   const [searchInit, setSearchInit] = React.useState(null); // the search sheet opens with this number in it, selected (not-found → Edit)
@@ -42106,15 +42165,15 @@ function ProScanPage({
     setSearchOpen(true);
   };
   React.useEffect(() => {
-    if (shareScan && result) psSaveSharedScan(result);
-  }, [result]);
+    if (shareScan && resultRaw) psSaveSharedScan(resultRaw);
+  }, [resultRaw]);
   // r24 (V3 / Main app): your stock / past sales are "checked" 3 s after the scan — until then the history dots show as not checked
   const [histState, setHistState] = React.useState('pending');
   // the chart is requested when the user starts scrolling (as in prod and the Release), not with every scan (19 Nov 2026: it no longer loads by itself)
   const [chartState, setChartState] = React.useState('idle'); // 'idle' | 'loading' | 'ready'
   React.useEffect(() => {
     setChartState('idle');
-  }, [result]);
+  }, [resultRaw]);
   React.useEffect(() => {
     if (chartState !== 'loading') return;
     const id = setTimeout(() => setChartState('ready'), 2000);
@@ -42124,7 +42183,7 @@ function ProScanPage({
     setHistState('pending');
     const id = setTimeout(() => setHistState('ready'), 3000);
     return () => clearTimeout(id);
-  }, [result]);
+  }, [resultRaw]);
   // Selected offer/price drives the Profit tile (≈75% of the price).
   const [sel, setSel] = React.useState(psInitSel(startRes));
   const [searchOpen, setSearchOpen] = React.useState(false);
@@ -42212,7 +42271,7 @@ function ProScanPage({
   const empty = !result;
   React.useEffect(() => {
     setLiveDone(false);
-  }, [result]);
+  }, [resultRaw]);
   // Headline profit reflects the selected offer's channel (or the fixed pref),
   // using the real FBA/FBM cost calc — same model as the Profit analysis sheet.
   const profitChannel = pfResolveChannel(profitPref, sel ? sel.id : null);
@@ -42263,7 +42322,7 @@ function ProScanPage({
       key: Date.now(),
       flags: fl
     } : null);
-  }, [result, nf]);
+  }, [resultRaw, nf]);
   const openCam = () => {
     let r = result;
     if (!r) {
@@ -42288,6 +42347,7 @@ function ProScanPage({
     },
     channel: profitChannel,
     profit,
+    profitBoth: profitPref === 'both' ? sel ? pfCalc(sel.price, PS_BUY_DEFAULT) : {} : null, // Profit display "Both" (29 Dec 2026): FBA and FBM side by side
     histState: layoutOpts && layoutOpts.r24 ? histState : undefined,
     onSelect: (id, price) => setSel({
       id,
@@ -42724,6 +42784,7 @@ function ProScanPage({
     mode: searchMode,
     onChangeMode: changeSearchMode,
     onRenew: renewSearch,
+    asin: v3 && result && !nf && (window.__bzTweaks || {}).proScanLayout === 'a34' ? result.asin : null,
     away: !!flagToast && !toastLeaving && !toastV && !psTopToast()
   }), flagToast && psTopToast() && !toastV ? React.createElement(PSFlagToastTop, {
     key: flagToast.key, flags: flagToast.flags, startAt: flagToast.startAt || 0, host: () => scrollRef.current,
@@ -45451,7 +45512,7 @@ function L9StatsProductCard({
     onPointerLeave: () => setPressed(-1),
     onPointerCancel: () => setPressed(-1)
   });
-  const profitLbl = profit == null ? 'Profit' : channel === 'fbm' ? 'Profit (M)' : 'Profit (F)';
+  const profitLbl = profit == null ? 'Profit' : pfChLabel(channel);
   return /*#__PURE__*/React.createElement("div", {
     style: {
       ...l9Card,
@@ -46380,6 +46441,44 @@ function PSNfEditRow({
       }, "Edit")));
   }
 }
+// ── The big inverted cards (29 Dec 2026): same words as V6, on a solid card in the state's colour, more than twice as tall, each with its own large picture,
+// so the three can be told apart from across the room: offline = purple + a database with its last layer missing, no listing = blue + a shop, invalid = orange + a crossed-out barcode ──
+const PSNF_BIG_BG = { offline: '#7E2FB8', nolisting: '#0A64D8', invalid: '#D2460A' };
+function psNfArt(kind) {
+  const h = React.createElement, W = '#fff', svg = (vb, kids, st) => h("svg", { viewBox: vb, "aria-hidden": true, style: { display: 'block', width: '100%', height: '100%', ...st }, preserveAspectRatio: 'xMinYMid meet', fill: 'none' }, ...kids);
+  if (kind === 'offline') { // two full layers and a dashed, empty one
+    const tier = (y, o) => h("path", { key: y, d: `M6 ${y}c0 9.4 21.5 17 48 17s48-7.6 48-17v25c0 9.4-21.5 17-48 17S6 ${y + 34.4} 6 ${y + 25}z`, fill: W, fillOpacity: o });
+    return svg('4.5 0 105 136', [h("ellipse", { key: 't', cx: 54, cy: 19, rx: 48, ry: 16, fill: W }), tier(28, 0.92), tier(62, 0.62),
+      h("path", { key: 'd', d: 'M6 96c0 9.4 21.5 17 48 17s48-7.6 48-17v18c0 9.4-21.5 17-48 17S6 123.4 6 114z', stroke: W, strokeWidth: 3, strokeDasharray: '7 6', strokeLinecap: 'round', strokeLinejoin: 'round' })]);
+  }
+  if (kind === 'nolisting') { // a shop with a crossed-out window
+    const n = 6, w = 150 / n, aw = Array.from({ length: n }, (_, i) => { const x = 5 + i * w, tx = 19 + i * (122 / n), tw = 122 / n; return h("path", { key: 'a' + i, d: `M${tx} 8h${tw}L${x + w} 46v7a${w / 2} ${w / 2} 0 0 1-${w} 0v-7z`, fill: W, fillOpacity: i % 2 ? 0.5 : 1 }); });
+    return svg('5 0 152 136', [...aw, h("path", { key: 'b', d: 'M17 76v46a7 7 0 0 0 7 7h112a7 7 0 0 0 7-7V76', stroke: W, strokeWidth: 6, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      h("path", { key: 'x', d: 'M67 86l26 26M93 86l-26 26', stroke: W, strokeWidth: 8, strokeLinecap: 'round' })]);
+  }
+  const bars = [5, 3, 8, 3, 3, 6, 3, 9, 3, 5, 3, 3, 8, 5, 3, 6, 3, 3, 9, 3, 5, 3, 7, 3, 3, 6, 3, 8]; let x = 0; // a barcode from edge to edge, crossed out
+  const els = bars.map((w, i) => { const el = h("rect", { key: i, x, y: 0, width: w, height: 112, rx: 1.2, fill: W, fillOpacity: 0.9 }); x += w + 4.6; return el; }), mid = x / 2;
+  return svg(`0 0 ${x - 4.6} 112`, [...els, h("circle", { key: 'c', cx: mid, cy: 56, r: 43, fill: PSNF_BIG_BG.invalid }), h("path", { key: 'x', d: `M${mid - 21} 35l42 42M${mid + 21} 35l-42 42`, stroke: W, strokeWidth: 12, strokeLinecap: 'round' })], { });
+}
+function PSNfBig({ kind, k, onLive, onClose }) {
+  const h = React.createElement, bg = PSNF_BIG_BG[kind], F = TOKENS.font;
+  const mark = (ok, c, z) => h("svg", { width: z, height: z, viewBox: '0 0 24 24', fill: 'none', stroke: c, strokeWidth: 3.4, strokeLinecap: 'round', strokeLinejoin: 'round' }, h("path", { d: ok ? 'M5 12.5l4.5 4.5L19 7' : 'M6 6l12 12M18 6L6 18' }));
+  return h("div", { style: { position: 'absolute', inset: 0, zIndex: 30, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', padding: '0 16px 104px', fontFamily: F } },
+    h("style", null, '@keyframes psnf-up{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}'),
+    h("div", { onClick: onClose, style: { position: 'absolute', inset: 0, background: 'rgba(242,242,247,0.84)', backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)' } }),
+    h("div", { key: kind, role: "alert", "data-nf-card": kind, style: { position: 'relative', height: 'max(376px, 56%)', boxSizing: 'border-box', containerType: 'inline-size', background: bg, color: '#fff', borderRadius: 32, padding: 24, display: 'flex', flexDirection: 'column',
+        boxShadow: `0 18px 48px ${bg}59`, animation: 'psnf-up .32s cubic-bezier(.32,.72,0,1)' } },
+      h("div", { style: { flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', marginRight: 56, paddingBottom: 20, boxSizing: 'border-box' } }, h("div", { style: { height: '100%', maxHeight: 176, width: '100%' } }, psNfArt(kind))),
+      onClose && h("button", { type: "button", onClick: onClose, "aria-label": "Close", style: { position: 'absolute', top: 16, right: 16, width: 44, height: 44, borderRadius: 22, border: 'none', background: 'rgba(255,255,255,0.2)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0 } }, mark(false, '#fff', 20)),
+      h("div", { style: { fontFamily: TOKENS.fontDisplay, fontSize: 'min(34px, 8.9cqw)', fontWeight: 750, letterSpacing: -0.7, lineHeight: 1.12, whiteSpace: 'nowrap' } }, k.status),
+      k.live
+        ? h("button", { type: "button", className: "pstv-tap", onClick: onLive, style: { marginTop: 22, width: '100%', height: 64, flexShrink: 0, borderRadius: 20, border: 'none', cursor: 'pointer', fontFamily: F, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12 } },
+            h("span", { style: { fontSize: 20, fontWeight: 700, letterSpacing: -0.2, color: '#157A3F' } }, 'Try Live search'),
+            h("span", { style: { width: 32, height: 32, borderRadius: 16, background: '#1B9E51', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, h("svg", { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: '#fff', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }, h("path", { d: 'M5 12h14M13 6l6 6-6 6' }))))
+        : h("div", { style: { marginTop: 20, display: 'flex', flexDirection: 'column', gap: 14 } }, (k.points || []).map(([p, text]) => h("div", { key: text, style: { display: 'flex', alignItems: 'center', gap: 12 } },
+            h("span", { style: { width: 34, height: 34, borderRadius: 17, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: p === 'ok' ? '#fff' : 'rgba(255,255,255,0.22)' } }, mark(p === 'ok', p === 'ok' ? '#15803D' : '#fff', 17)),
+            h("span", { "data-nf-pt": "", style: { fontSize: 'min(20px, 5.9cqw)', fontWeight: 600, letterSpacing: -0.2, lineHeight: 1.25, whiteSpace: 'nowrap' } }, text))))));
+}
 function PSNotFound({
   nf,
   style: styleIn = 'full',
@@ -46394,6 +46493,7 @@ function PSNotFound({
     k = PSNF_KINDS[nf.nf] || PSNF_KINDS.notfound;
   const q = nf.query || '';
   const tone = k.tone || PSNF_GREY;
+  if (styleIn === 'sheet6' && PSNF_BIG_BG[nf.nf]) return React.createElement(PSNfBig, { kind: nf.nf, k, onLive, onClose }); // the V6 white cards below stay in the code
   const primary = () => k.live ? onLive() : nf.nf === 'nolisting' ? onScan() : onSearch(nf.nf === 'invalid' ? q : undefined);
   const secondary = () => nf.nf === 'offline' ? onSearch(q) : nf.nf === 'nolisting' ? onSearch() : onScan();
   const art = (w, h) => /*#__PURE__*/React.createElement("div", {
@@ -48527,6 +48627,32 @@ function pstvParse(actual) {
   return Math.round(n);
 }
 // Scenario from toggles: cfg = { v: 'trigger' | 'none' | 'reject', target: bool (trigger only), flags: bool }
+// the demo's target prices were random (csTriggerOffer): take them from the item's own offers table, so "Lowest MN" is the table's lowest MN (29 Dec 2026)
+function pstvSyncTargets(run, offers) {
+  const nth = l => /^2nd/.test(l) ? 1 : /^3rd/.test(l) ? 2 : 0;
+  return { ...run, triggers: run.triggers.map(t => {
+    const c = (offers || []).find(x => x.k === t.offer.col), v = c && c.rows ? parseFloat(c.rows[nth(t.offer.label)]) : NaN;
+    return t.noTP || isNaN(v) ? t : { ...t, offer: { ...t.offer, price: '$' + v.toFixed(2), fees: '$' + (v * 0.3 + 2).toFixed(2) } };
+  }) };
+}
+// Used conditions (29 Dec 2026, Offers > Used conditions): Acceptable, or Acceptable and Good, are left out of the table AND of what the triggers look at.
+// The demo's offers have no condition, so each used offer gets a steady one from its price; the Buy Box offer is Very Good; your own offers always stay.
+const PS_USED_CONDS = [['all', 'All'], ['good', 'Good and better'], ['vg', 'Very Good and better']];
+function psUsedCond(price, i, marks) {
+  if (marks.some(m => !m.mine && !m.underline)) return 'Very Good';
+  return ['Like New', 'Very Good', 'Good', 'Acceptable', 'Good', 'Very Good', 'Acceptable'][(Math.round(price * 100) + i * 3) % 7];
+}
+function psFilterUsed(r, pref) {
+  if (!r || !r.offers || pref !== 'good' && pref !== 'vg') return r;
+  const out = pref === 'vg' ? ['Good', 'Acceptable'] : ['Acceptable'];
+  const offers = r.offers.map(c => {
+    if (c.k !== 'MU' && c.k !== 'FU') return c;
+    const at = i => (c.marks || []).filter(m => m.idx === i);
+    const keep = c.rows.map((v, i) => i).filter(i => at(i).some(m => m.mine) || !out.includes(psUsedCond(c.rows[i], i, at(i))));
+    return { ...c, n: keep.length, rows: keep.map(i => c.rows[i]), marks: (c.marks || []).filter(m => keep.includes(m.idx)).map(m => ({ ...m, idx: keep.indexOf(m.idx) })) };
+  });
+  return { ...r, offers, run: r.run && r.run.triggers ? pstvSyncTargets(r.run, offers) : r.run };
+}
 function pstvMakeCfg(cfg, seed) {
   const r = psGenerateResult(seed);
   const trig = cfg.v === 'trigger';
@@ -48547,6 +48673,7 @@ function pstvMakeCfg(cfg, seed) {
   };
   const acc = trig ? run.triggers.find(t => t.status === 'accepted') : null;
   const flags = run.checks.filter(c => c.flagged).sort((a, b) => a.importance - b.importance).map(c => c.short || c.name);
+  run = pstvSyncTargets(run, r.offers);
   r.run = run;
   if (cfg.v === 'none') {
     r.verdict = {
@@ -48796,7 +48923,7 @@ function PSTVStats({
     letterSpacing: 0.2,
     whiteSpace: 'nowrap'
   };
-  const profitLbl = ctx.profit == null ? 'Profit' : ctx.channel === 'fbm' ? 'Profit (M)' : 'Profit (F)';
+  const profitLbl = ctx.profit == null ? 'Profit' : pfChLabel(ctx.channel);
   const cells = [['asr', 'ASR', /*#__PURE__*/React.createElement("span", {
     style: val
   }, psRank(r.asr))], ['soldDays', 'Sold Days', /*#__PURE__*/React.createElement("span", {
@@ -48973,7 +49100,7 @@ function PSTVStatsArea({
 }) {
   const sz = ctx.ts ? 22 : sz0;
   const r = ctx.result;
-  const profitLbl = ctx.profit == null ? 'Profit' : ctx.channel === 'fbm' ? 'Profit (M)' : 'Profit (F)';
+  const profitLbl = ctx.profit == null ? 'Profit' : pfChLabel(ctx.channel);
   const num = size => ({
     fontFamily: PSTV_T.fontDisplay,
     fontSize: size,
@@ -49178,6 +49305,18 @@ function PSTVStatsArea({
       padding: '15px 14px'
     })))
   );
+  // Profit display "Both": the profit card holds two values, so the two cards share the row equally
+  if (style === 'splitProfit' && ctx.profitBoth) {
+    const h = React.createElement, bz = Math.min(sz, 21), pb = ctx.profitBoth;
+    const one = (l, c) => h("div", { style: { flex: '1 1 auto', minWidth: 0 } }, h("div", { style: lab }, l), h("div", { style: { marginTop: labGap, display: 'inline-flex', alignItems: 'baseline', gap: 1 } },
+      c && h("span", { style: { fontSize: 12, fontWeight: 400, color: PSTV_T.textTertiary } }, "$"), h("span", { style: num(bz) }, psProfitTxt(c ? c.profit : null))));
+    return h("div", { style: { display: 'flex', gap } },
+      h("div", { style: { ...card, flex: '1 1 0', minWidth: 0, display: 'flex', alignItems: 'center', padding: '6px 4px' } },
+        cell('asr', bz, { flex: '1 1 auto', padding: '9px 4px 9px 10px', borderRadius: 12 }), divider(1), cell('soldDays', bz, { flex: '1 1 auto', padding: '9px 4px 9px 10px', borderRadius: 12 })),
+      h("div", { className: ctx.iosPress ? 'pstv-press-card' : 'pstv-tap', "data-profit-both": 1, onClick: () => ctx.openStat('profit'),
+        style: { ...card, flex: '1 1 0', minWidth: 0, display: 'flex', alignItems: 'center', padding: '15px 8px 15px 14px', cursor: 'pointer', boxSizing: 'border-box' } },
+        one(pfChLabel('fba'), pb.fba), h("div", { style: { width: 1, height: 36, background: PSTV_T.divider, flexShrink: 0, margin: '0 10px 0 6px' } }), one(pfChLabel('fbm'), pb.fbm)));
+  }
   if (style === 'splitProfit') return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -49225,7 +49364,7 @@ function PSTVStatsInline({
   pad = '8px 6px'
 }) {
   const r = ctx.result;
-  const profitLbl = ctx.profit == null ? 'Profit' : ctx.channel === 'fbm' ? 'Profit (M)' : 'Profit (F)';
+  const profitLbl = ctx.profit == null ? 'Profit' : pfChLabel(ctx.channel);
   const num = {
     fontFamily: PSTV_T.fontDisplay,
     fontSize: size,
@@ -49701,7 +49840,7 @@ function PSTVOffersFootV3({
     : fv === 'f1' ? chevR
     : fv === 'f3' ? h("span", { style: { height: 40, padding: '0 15px', borderRadius: 20, background: 'rgba(60,60,67,0.07)', display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 } }, h(LGearIcon, { s: 18, c: T.textSecondary }), h(LExpandIcon, { s: 16, c: T.textSecondary }))
     : fv === 'f4' ? circle(h(LExpandIcon, { s: 17, c: T.textSecondary }))
-    : h("span", { style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, fontSize: 14, fontWeight: 500, color: '#8E8E93', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' } }, total + (total === 1 ? ' offer' : ' offers'), chevR);
+    : h("span", { style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, fontSize: 14, fontWeight: 500, color: '#8E8E93', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }, "aria-label": `${total} offers and table settings` }, h(LGearIcon, { s: 16, c: '#8E8E93' }), h("span", { style: { width: 3, height: 3, borderRadius: 2, background: '#C7C7CC', flexShrink: 0 } }), total, chevR); // 29 Dec 2026: gear · 48 ›, without the word
   const slim = fv === 'f1' || fv === 'f2'; // text only: a 48 row that reaches the card's bottom edge, so the space above and below the text is equal
   return h("div", { role: "button", "data-offers-foot": fv, className: "pstv-press-row", onClick: open,
     style: { display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', WebkitTapHighlightColor: 'transparent', ...(slim ? { height: 48, margin: '0 -14px -12px', padding: '0 18px 0 20px' } : { padding: '10px 2px 0 6px' }) } },
@@ -55008,6 +55147,8 @@ function PSTVRound12({
               // A9 / A10: a bigger badge that reads on any cover — dark chip, white text, a thin white ring (so it also stands off dark covers)
               ...(PSTV_A7[lay] && PSTV_A7[lay].bigBadge ? { bottom: 6, right: 6, minWidth: 28, height: 24, padding: '0 7px', borderRadius: 8, background: 'rgba(28,28,30,0.88)', color: '#fff', fontSize: 13, letterSpacing: 0.4,
                 boxShadow: '0 0 0 1.5px rgba(255,255,255,0.9), 0 2px 6px rgba(15,15,20,0.32)' } : {}),
+              // B4.6 / B4.7: the white badge in B5's size
+              ...(PSTV_A7[lay] && PSTV_A7[lay].bigBind ? { bottom: 6, right: 6, minWidth: 28, height: 24, padding: '0 7px', borderRadius: 8, fontSize: 13, letterSpacing: 0.4 } : {}),
               // on the smaller covers of A11–A14 the dark badge is one step smaller, so it doesn't swallow the cover
               ...(PSTV_A7[lay] && PSTV_A7[lay].bigBadge && pstvA6Cover(lay)[0] < 72 ? { bottom: 4, right: 4, minWidth: 24, height: 20, padding: '0 6px', borderRadius: 7, fontSize: 11.5 } : {})
             }
@@ -62152,7 +62293,7 @@ function PSTVPhone() {
 // stock, past sales (each scrolls to Yours and pulses its card) and flags (opens Compliance checks).
 //   a7 = three equal glass pills, icon + number · a8 = stock and sales compact, flags wide with the first flag's name
 //   a9 = three equal buttons with the rows' corners and tints · a10 = smaller pills (32), left-aligned
-const PSTV_A6S = { a6: 1, a7: 1, a8: 1, a9: 1, a10: 1, a9x: 1, a10x: 1, a11: 1, a12: 1, a16: 1, a17: 1, a18: 1, a19: 1, a20: 1, a21: 1, a22: 1, a23: 1, a24: 1, a25: 1, a26: 1, a27: 1, a28: 1, a29: 1, a30: 1, a31: 1, a32: 1, a13: 1, a14: 1, a15: 1, a12o: 1, a13o: 1, a14o: 1, a15o: 1 };
+const PSTV_A6S = { a6: 1, a7: 1, a8: 1, a9: 1, a10: 1, a9x: 1, a10x: 1, a11: 1, a12: 1, a16: 1, a17: 1, a18: 1, a19: 1, a20: 1, a21: 1, a22: 1, a23: 1, a24: 1, a25: 1, a26: 1, a27: 1, a28: 1, a29: 1, a30: 1, a31: 1, a32: 1, a33: 1, a34: 1, a35: 1, a36: 1, a13: 1, a14: 1, a15: 1, a12o: 1, a13o: 1, a14o: 1, a15o: 1 };
 const PSTV_A7 = { a7: { h: 40, r: 999, eq: true, glass: true }, a8: { h: 40, r: 999, wideFlags: true, glass: true }, a9x: { h: 40, r: 10, eq: true }, a10x: { h: 32, r: 999, glass: true, small: true }, // the first A9 / A10 (dropped 11 Dec 2026, kept)
   // A9 (11 Dec 2026, based on A7): bigger cover (92 × 130) with a bigger, darker binding badge; ASIN under it at 14; buttons 44 tall that hug their content
   a9: { h: 44, r: 999, glass: true, hug: true, cover: [92, 130], asinFs: 13.5, bigBadge: true },
@@ -62186,6 +62327,13 @@ const PSTV_A7 = { a7: { h: 40, r: 999, eq: true, glass: true }, a8: { h: 40, r: 
   // 23 Dec 2026, names renumbered: B1 = A4, B2 = A6, B3 = A21 (was B10), B4 = A28 (was B15). New, all with A28's cover and buttons, the title first and the trigger second, both smaller:
   //   a30 (B5): title 17 with the ASIN beside it, trigger 15 under it; a31 (B6): title alone, trigger and ASIN on the second line; a32 (B7): B5 with the trigger in a small white chip
   a30: { x: 30, h: 44, r: 20, cover: [72, 104], bigBadge: true, coverR: 12, rowR: 20 }, a31: { x: 31, h: 44, r: 20, cover: [72, 104], bigBadge: true, coverR: 12, rowR: 20 }, a32: { x: 32, h: 44, r: 20, cover: [72, 104], bigBadge: true, coverR: 12, rowR: 20 }, 
+  // B4 = A33 (29 Dec 2026, replaces A28, which stays in the code): B2 (A6) as it is, with the ASIN in the title row and the third row as three buttons like B3's.
+  // B4.5 = A34: the same with the title alone; the ASIN is a small grey second line in the search bar (PSBar's asin)
+  a33: { x: 33, h: 40, r: 10, cover: [78, 110], coverR: 10, rowR: 10 }, a34: { x: 34, h: 40, r: 10, cover: [78, 110], coverR: 10, rowR: 10 },
+  // B4.6 = A35 (29 Dec 2026): B4 with the ASIN under the cover, always exactly as wide as the cover (PstvFitAsin). Cover 82 × 116 + 5 + 15 = 136, the height of the three rows
+  a35: { x: 35, h: 40, r: 10, cover: [82, 116], coverR: 10, rowR: 10, bigBind: true },
+  // B4.7 = A36 (29 Dec 2026): B4.6 with the title row solid in the trigger's colour, and the target price and offer type after the trigger name when they fit
+  a36: { x: 36, h: 40, r: 10, cover: [82, 116], coverR: 10, rowR: 10, bigBind: true },
   // B14–B16 = A27–A29 (23 Dec 2026): B13 with the title and the ASIN side by side on one line, the trigger alone on the other
   //   a27 (B14): ASIN at the right end; a28 (B15): ASIN right after the title, bigger cover (72 × 104) and 48 rows; a29 (B16): the title line first, the trigger under it
   a27: { x: 27, h: 44, r: 20, cover: [64, 92], bigBadge: true, coverR: 12, rowR: 20 }, a28: { x: 28, h: 44, r: 20, cover: [72, 104], bigBadge: true, coverR: 12, rowR: 20 }, a29: { x: 29, h: 44, r: 20, cover: [64, 92], bigBadge: true, coverR: 12, rowR: 20 }, 
@@ -62200,6 +62348,48 @@ const PSTV_A7 = { a7: { h: 40, r: 999, eq: true, glass: true }, a8: { h: 40, r: 
 //   A14 = the trigger as a full-width banner on top; a small cover with a two-line title + ASIN; three labelled buttons across the full width
 //   A15 = big cover; trigger and a ghost title + ASIN beside it; three labelled pills across the full width
 const PSTV_X_CSS = `.pstvx-b{container-type:inline-size}@container (max-width: 106px){.pstvx-l{display:none}}`;
+// Trigger name + the longest detail that fits beside it (B4.7). The name comes first: a detail that would cut it is swapped for the next, shorter one, or left out
+function PstvTrigFit({ name, opts, nameSt }) {
+  const box = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const fit = () => {
+      const b = box.current; if (!b || !b.clientWidth) return;
+      const [nm, ...ds] = b.children; let done = false;
+      ds.forEach(d => { d.style.display = 'none'; });
+      for (const d of ds) { d.style.display = 'inline'; if (nm.scrollWidth <= nm.clientWidth && b.scrollWidth <= b.clientWidth) { done = true; break; } d.style.display = 'none'; }
+      b.dataset.fit = done ? '1' : '0';
+    };
+    fit();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(fit); ro.observe(box.current); return () => ro.disconnect();
+  }, [name, JSON.stringify(opts)]);
+  const h = React.createElement;
+  return h("span", { ref: box, "data-trig-fit": "", style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 8, whiteSpace: 'nowrap', overflow: 'hidden' } },
+    h("span", { style: { flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', ...nameSt } }, name),
+    opts.map((o, i) => h("span", { key: name + i + (o.a || o.t), "data-xtp": "", style: { flexShrink: 0, fontSize: 13.5, fontWeight: 500, color: 'rgba(255,255,255,0.82)', fontVariantNumeric: 'tabular-nums' } },
+      o.a != null ? h(React.Fragment, null, '$' + o.a, h("sup", { style: { fontSize: '.66em', verticalAlign: '.42em', lineHeight: 0, marginLeft: 1 } }, o.b)) : null, o.t ? (o.a != null ? ' ' : '') + o.t : null)));
+}
+// The ASIN as wide as its box, never cut: one standard size (13); the letter spacing takes up what is left, and only an ASIN that is too wide at 13 gets smaller
+function PstvFitAsin({ asin, max = 13 }) {
+  const box = React.useRef(null), txt = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const fit = () => {
+      const b = box.current, t = txt.current; if (!b || !t || !b.clientWidth) return;
+      const W = b.clientWidth, n = Math.max(1, String(asin).length - 1);
+      t.style.letterSpacing = '0px'; t.style.marginRight = '0px'; t.style.fontSize = max + 'px';
+      let w = t.offsetWidth, fs = max;
+      while (w > W - 1 && fs > 6) { fs -= 0.25; t.style.fontSize = fs + 'px'; w = t.offsetWidth; }
+      const ls = (W - w) / n; t.style.letterSpacing = ls.toFixed(3) + 'px'; t.style.marginRight = (-ls).toFixed(3) + 'px'; // the last letter's spacing would stick out
+    };
+    fit();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(fit); ro.observe(box.current); return () => ro.disconnect();
+  }, [asin, max]);
+  return React.createElement("div", { ref: box, "data-fit-asin": "", style: { width: '100%', height: 15, lineHeight: '15px', whiteSpace: 'nowrap', textAlign: 'left' } },
+    React.createElement("span", { ref: txt, style: { display: 'inline-block', fontSize: max, fontWeight: 500, color: '#8E8E93', fontVariantNumeric: 'tabular-nums' } }, asin));
+}
 function pstvXHead(P) {
   const { v, cover, t, tType, r, ctx, pend } = P, h = React.createElement, T = window.TOKENS;
   const name = t.ok ? t.name : t.none ? 'No triggers' : 'No trigger match', noTP = tType === 'No target';
@@ -62273,6 +62463,20 @@ function pstvXHead(P) {
   // A20: A19 with the buttons split: icon and number on the left, chevron on the right
   if (v === 20) return h("div", { "data-xroot": "", style: {} }, css, row([cover, side([trig(48, 20, 20), btnRow({ H: 48, R: 20, split: true })])]),
     ghost({ H: 40, solid: true, pad: '0 12px 0 14px', st: { marginTop: 12, borderRadius: 20, background: t.color } }));
+  // B4 / B4.5: B2's three rows (40 tall, 8 apart, corners 10, cover 78 × 110, 16 beside it)
+  const a36Trig = () => {
+    const acc = r.run && r.run.triggers.find(x => x.status === 'accepted'), pv = !noTP && t.ok && acc ? parseFloat(String(acc.offer.price).replace(/[^0-9.]/g, '')) : NaN;
+    const [a, b] = isNaN(pv) ? [] : pv.toFixed(2).split('.');
+    const opts = !t.ok ? [] : isNaN(pv) ? [{ t: 'No target price' }, { t: 'No T.P.' }] : [{ a, b, t: tType }, { a, b }];
+    return h("div", { className: "pstv-press-row", onClick: stop(ctx.openTriggers || ctx.openVerdict), style: { height: 40, borderRadius: 10, background: t.color, display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px', boxSizing: 'border-box', cursor: 'pointer', minWidth: 0 } },
+      h(PstvTrigFit, { name, opts, nameSt: { fontFamily: T.fontDisplay, fontSize: 18, fontWeight: 700, color: '#fff' } }), chev('rgba(255,255,255,0.85)', false, 7, 12));
+  };
+  if (v >= 33 && v <= 36) return h("div", { "data-xroot": "", style: {} }, css, row([v >= 35 ? h("div", { key: 'c', style: { flexShrink: 0, width: 82, display: 'flex', flexDirection: 'column', gap: 5 } }, cover, h(PstvFitAsin, { asin: r.asin })) : h(React.Fragment, { key: 'c' }, cover), h("div", { key: 'r', style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
+    v === 36 ? a36Trig() : trig(40, 10, 18, '0 8px'),
+    h("div", { className: "pstv-press-row", "data-xtitlerow": "", onClick: stop(ctx.openProduct), style: { height: 40, borderRadius: 10, background: v === 36 ? t.color : t.color + '1A', display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px', boxSizing: 'border-box', cursor: 'pointer', minWidth: 0 } },
+      h("span", { style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 8 } }, h("span", { "data-xtitle": "", style: { ...titleSt(18), flex: '0 1 auto', ...(v === 36 ? { color: '#fff' } : {}) } }, r.title), v === 33 && h("span", { style: { ...asinSt, flexShrink: 0 } }, r.asin)),
+      chev(v === 36 ? 'rgba(255,255,255,0.85)' : '#C7C7CC', false, 7, 12)),
+    btnRow({ H: 40, R: 10, split: true, tight: true }))], { gap: 16 }));
   // new B12 / B13: one full-width card, then the cover and the buttons
   if (v >= 25 && v <= 32) {
     const bh = v === 28 || v >= 30 ? 48 : 42;
@@ -62282,7 +62486,33 @@ function pstvXHead(P) {
     const noT = noTP && h("span", { key: 'p', style: { fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.85)', letterSpacing: 0.2, whiteSpace: 'nowrap', flexShrink: 0 } }, 'NO T.P.');
     const trg = v === 32 ? h("span", { key: 'n', style: { ...one, height: 22, padding: '0 9px', borderRadius: 11, background: '#fff', color: t.color, fontSize: 14, fontWeight: 700, lineHeight: '22px', boxSizing: 'border-box', marginLeft: -2 } }, name)
       : h("span", { key: 'n', style: { ...one, fontSize: v === 30 ? 18 : 15, fontWeight: 600, letterSpacing: v === 30 ? -0.2 : -0.1, lineHeight: v === 30 ? '23px' : '20px' } }, name); // B5: title and trigger 18, ASIN 15 (23 Dec 2026)
-    const card = v >= 30 ? h("div", { className: "pstv-press-row", role: "button", "data-xcard": "", onClick: stop(ctx.openItem || ctx.openTriggers || ctx.openVerdict),
+    // B5 card (tweak b5Card, 29 Dec 2026; numbers from the "B5 versions" page): the title line, then a quiet capital trigger with a check or X and the target price.
+    //   29 = outlined label, target after it · 31 = dark label, target after it · 32 = dark label with the target inside · 33 = a line between, target after a dot
+    const cv = v === 30 ? '32' /* final on 29 Dec 2026: the tweak was removed; org, 29, 31 and 33 stay in the code */ : 'org';
+    const b5Card = () => {
+      const acc = r.run && r.run.triggers.find(x => x.status === 'accepted'), pv = !noTP && t.ok && acc ? parseFloat(String(acc.offer.price).replace(/[^0-9.]/g, '')) : NaN;
+      const ln = cv === '33', w = o => 'rgba(255,255,255,' + o + ')';
+      const mark = (z, c) => t.none ? null : h("svg", { width: z, height: z, viewBox: "0 0 24 24", fill: "none", stroke: c, strokeWidth: "3", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true, style: { flexShrink: 0, display: 'block' } }, h("path", { d: t.ok ? "M5 12.5l4.5 4.5L19 7" : "M6 6l12 12M18 6L6 18" }));
+      const caps = fs => h("span", { key: 'c', "data-xtrig": "", style: { ...one, fontSize: fs, fontWeight: 600, lineHeight: '16px', letterSpacing: 0.6, textTransform: 'uppercase', color: w(0.9) } }, name);
+      const dot = h("span", { key: 'd', style: { width: 3, height: 3, borderRadius: 2, background: w(0.5), alignSelf: 'center', flexShrink: 0 } });
+      const tp = fs => { if (!t.ok) return null; const st = { fontSize: fs, fontWeight: 500, lineHeight: '17px', color: w(0.75), whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' };
+        if (isNaN(pv)) return h("span", { key: 't', "data-xtp": "", style: st }, 'No target price');
+        const [a, b] = pv.toFixed(2).split('.'); return h("span", { key: 't', "data-xtp": "", style: st }, '$' + a, h("sup", { style: { fontSize: '.66em', verticalAlign: '.42em', lineHeight: 0, marginLeft: 1 } }, b), ' ' + tType); };
+      const title = h("span", { key: 'l1', style: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 } },
+        h("span", { "data-xtitle": "", style: { ...one, fontSize: 18, fontWeight: 700, letterSpacing: -0.2, lineHeight: '23px' } }, r.title),
+        h("span", { style: { fontSize: 14, fontWeight: 500, color: w(0.72), fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', flexShrink: 0 } }, r.asin));
+      const inside = cv === '32' && t.ok;
+      const label = h("span", { style: { display: 'inline-flex', alignItems: 'center', height: 24, maxWidth: '100%', minWidth: 0, boxSizing: 'border-box', padding: t.none ? '0 9px' : '0 9px 0 7px', marginLeft: -2, borderRadius: cv === '29' ? 12 : 9, ...(cv === '29' ? { border: '1.3px solid ' + w(0.55) } : { background: 'rgba(0,0,0,0.18)' }) } },
+        h("span", { style: { display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 } }, h("span", { style: { alignSelf: 'center', display: t.none ? 'none' : 'inline-flex' } }, mark(12, w(0.95))), caps(11.5), inside && dot, inside && tp(12.5)));
+      return h("div", { className: "pstv-press-row", role: "button", "data-xcard": cv, onClick: stop(ctx.openItem || ctx.openTriggers || ctx.openVerdict),
+        style: { height: ln ? 80 : 76, marginBottom: PS_SEC_IN, borderRadius: 20, background: t.color, color: '#fff', display: 'flex', alignItems: 'center', gap: 10, padding: '0 12px 0 16px', boxSizing: 'border-box', cursor: 'pointer', minWidth: 0 } },
+        h("span", { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: ln ? 0 : 7 } }, title,
+          ln ? h(React.Fragment, null, h("span", { style: { height: 1, background: w(0.24), margin: '7px 0 8px' } }),
+              h("span", { style: { display: 'flex', alignItems: 'baseline', gap: 7, minWidth: 0 } }, !t.none && h("span", { style: { width: 16, height: 16, borderRadius: 8, background: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, alignSelf: 'center' } }, mark(t.ok ? 10.5 : 9.5, t.color)), caps(12.5), t.ok && dot, tp(13.5)))
+            : h("span", { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } }, label, !inside && tp(13.5))),
+        chev('rgba(255,255,255,0.8)', false, 7, 12));
+    };
+    const card = cv !== 'org' ? b5Card() : v >= 30 ? h("div", { className: "pstv-press-row", role: "button", "data-xcard": "", onClick: stop(ctx.openItem || ctx.openTriggers || ctx.openVerdict),
       style: { height: v === 30 ? 70 : v === 32 ? 66 : 60, marginBottom: PS_SEC_IN, borderRadius: 20, background: t.color, color: '#fff', display: 'flex', alignItems: 'center', gap: 10, padding: '0 12px 0 16px', boxSizing: 'border-box', cursor: 'pointer', minWidth: 0 } },
       h("span", { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: v === 30 ? 4 : v === 32 ? 5 : 2 } },
         line([h("span", { key: 't', "data-xtitle": "", style: { ...one, flex: '0 1 auto', fontSize: v === 30 ? 18 : 17, fontWeight: 700, letterSpacing: -0.2, lineHeight: v === 30 ? '23px' : '22px' } }, r.title), v !== 31 && asin]),
@@ -65668,7 +65898,11 @@ function BVOffersAll({ r }) {
   const [rows, setRows] = window.useBzPref('offersRows', '3');
   const [scroll, setScroll] = window.useBzPref('offersScroll2', 'on');
   const [left, setLeft] = window.useBzPref(PSTV_OFF_LEFT_KEY, PSTV_OFF_LEFT_DEF); // the key the table reads (BVOffSetB still wrote the old one)
+  const [cond, setCond] = window.useBzPref('offersUsedCond', 'all');
   const [pg, setPg] = React.useState(null);
+  if (pg === 'cond') return h(BVSheet, { title: 'Used conditions', maxH: '88%', right: bvBack(() => setPg(null)) },
+    bvLabel('In the table and in triggers', { marginTop: 4 }),
+    h("div", { style: { ...bvCard, padding: '2px 16px' } }, PS_USED_CONDS.map(([k, l], i) => h(window.BzRadioRow, { key: k, first: !i, on: cond === k, onClick: () => setCond(k), label: l }))));
   if (pg) return h(BVSheet, { title: 'Under the table', maxH: '88%', right: bvBack(() => setPg(null)) },
     h("div", { style: { ...bvCard, padding: '2px 16px' } }, PSTV_OFF_LEFT.map(([k, l], i) => h(window.BzRadioRow, { key: k, first: !i, on: left === k, onClick: () => setLeft(k), label: l }))));
   const lab = t => h("span", { style: { flex: 1, minWidth: 0, fontSize: 15.5 } }, t), H = { height: 50, padding: 0, boxSizing: 'border-box' };
@@ -65676,6 +65910,7 @@ function BVOffersAll({ r }) {
     h("div", { style: { ...bvCard, padding: '0 16px', marginBottom: r ? 16 : 0 } },
       bvRow(h(React.Fragment, null, lab('Rows shown'), h("div", { style: { width: 172, flexShrink: 0 } }, h(BVSeg, { small: true, items: ['3', '4', '5', '6'].map(k => [k, k]), value: rows, onChange: setRows }))), true, H),
       bvRow(h(React.Fragment, null, lab('Scroll inside the table'), h(BVSwitch, { on: scroll === 'on' })), false, { ...H, cursor: 'pointer', onClick: () => setScroll(scroll === 'on' ? 'off' : 'on') }),
+      bvRow(h(React.Fragment, null, lab('Used conditions'), h("span", { style: { fontSize: 15, color: '#8E8E93', whiteSpace: 'nowrap' } }, (PS_USED_CONDS.find(o => o[0] === cond) || PS_USED_CONDS[0])[1]), bvIcon.chev()), false, { ...H, cursor: 'pointer', onClick: () => setPg('cond') }),
       bvRow(h(React.Fragment, null, lab('Under the table'), h("span", { style: { fontSize: 15, color: '#8E8E93', whiteSpace: 'nowrap' } }, (PSTV_OFF_LEFT.find(o => o[0] === left) || PSTV_OFF_LEFT[0])[1]), bvIcon.chev()), false, { ...H, cursor: 'pointer', onClick: () => setPg('left') })),
     r && h(BVOffersT, { r: r, body: true, o: { head: 'stack', rank: true, lightCents: true } }));
 }
@@ -65968,6 +66203,7 @@ const BV_SERIES = () => (typeof LORDER !== 'undefined' ? LORDER : ['newbb', 'sr'
 function BVChartA() {
   const [vis, setVis] = React.useState({
     newbb: true,
+    usedbb: true,
     sr: true,
     amz: true,
     new: true,
@@ -66027,6 +66263,7 @@ function BVChartA() {
 // Chart settings names the lines in full; the chart itself uses the short names (NBB, SR, AMZ, New, Used)
 const BV_CHART_LONG = {
   newbb: 'New Buy Box',
+  usedbb: 'Used Buy Box',
   sr: 'Sales Rank',
   amz: 'Amazon price',
   new: 'Lowest new price',
@@ -66037,6 +66274,7 @@ function BVChartB() {
     e = L && L.keepa;
   const [vis0, setVis0] = React.useState({
     newbb: true,
+    usedbb: true,
     sr: true,
     amz: true,
     new: true,
@@ -66108,7 +66346,7 @@ function BVChartB() {
       ...bvCard,
       padding: '0 16px'
     }
-  }, [['3m', 'Last 3 months'], ['6m', 'Last 6 months']].map(([k, l], i) => /*#__PURE__*/React.createElement("div", {
+  }, [['3m', 'Last 3 months'], ['6m', 'Last 6 months'], ['1y', 'Last 12 months']].map(([k, l], i) => /*#__PURE__*/React.createElement("div", {
     key: k,
     onClick: () => setRg(k)
   }, pick(rg === k, null, l, i === 0)))), bvLabel('Sales rank axis'), /*#__PURE__*/React.createElement("div", {
@@ -72089,7 +72327,7 @@ const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
   "proScanDots": "asinR",
   "device": "pro",
   "result": "found",
-  "proScanLayout": "a30"
+  "proScanLayout": "a36"
 } /*EDITMODE-END*/;
 // Device (Tweaks): the phone's size in points
 const BZ_DEVICES = {
@@ -72141,9 +72379,9 @@ const BZ_ON_PHONE = !!window.PSTV_PHONE;
 // "Default" removes the choice, so the phone follows the default built in at deploy time again. Add a row here to make another tweak switchable on the phone.
 const BZ_PHONE_KEY = 'bzphone.tweaks';
 const BZ_PHONE_TWEAKS = [
-  { k: 'proScanLayout', label: 'Top layout', opts: [['orig', 'Org'], ['a4', 'B1'], ['a6', 'B2'], ['a21', 'B3'], ['a28', 'B4'], ['a30', 'B5'], ['a31', 'B6'], ['a32', 'B7']] },
+  { k: 'proScanLayout', label: 'Top layout', opts: [['orig', 'Org'], ['a4', 'B1'], ['a6', 'B2'], ['a21', 'B3'], ['a33', 'B4'], ['a35', 'B4.6'], ['a36', 'B4.7'], ['a30', 'B5'], ['a31', 'B6'], ['a32', 'B7']] },
   { k: 'result', label: 'Result', opts: [['found', 'Found'], ['offline', 'Offline'], ['nolisting', 'Unlisted'], ['invalid', 'Invalid'], ['random', 'Random']] }];
-function bzPhoneTweaks() { try { const v = JSON.parse(localStorage.getItem(BZ_PHONE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
+function bzPhoneTweaks() { try { const v = JSON.parse(localStorage.getItem(BZ_PHONE_KEY) || '{}'); if (!v || typeof v !== 'object') return {}; if (/^a(28|34)$/.test(v.proScanLayout)) v.proScanLayout = 'a33'; return v; } catch (e) { return {}; } }
 function bzSetPhoneTweak(k, v) { const c = bzPhoneTweaks(); if (v == null) delete c[k]; else c[k] = v; try { localStorage.setItem(BZ_PHONE_KEY, JSON.stringify(c)); } catch (e) {} window.dispatchEvent(new CustomEvent('bz:phone-tweaks')); }
 if (BZ_ON_PHONE) window.PSTV_PHONE.onHoldNew = () => window.dispatchEvent(new CustomEvent('bz:phone-menu'));
 function BzPhoneTweaks({ tweaks }) {
@@ -72571,10 +72809,10 @@ function BookzyTweaks({
     }
   }), /*#__PURE__*/React.createElement(TweakRadio, {
     label: "Top layout",
-    info: "How the top of the Pro Scan page is arranged. Renumbered 23 Dec 2026 (old names in brackets). Org: trigger, title and flags beside the cover, history as dots. B1 (B3): the ASIN and history as a bordered pill under the ASR row. B2 (B4): trigger, title, then the ASIN, history and flags as icon + number in one row that opens Compliance checks. B3 (B10): title and ASIN in a full-width row on top, then the cover with the trigger row and three buttons. B4 (B15): one full-width card on top, big trigger name, then title and ASIN; one tap opens Item details; under it the cover, Stock and Sales side by side, and Flags as a wide row with the flag names. B5: B4 with the title and ASIN first and the trigger under them, both smaller. B6: B5 with the ASIN at the end of the trigger line, so the title has its own line. B7: B5 with the trigger in a small white chip.",
+    info: "How the top of the Pro Scan page is arranged. Renumbered 23 Dec 2026 (old names in brackets). Org: trigger, title and flags beside the cover, history as dots. B1 (B3): the ASIN and history as a bordered pill under the ASR row. B2 (B4): trigger, title, then the ASIN, history and flags as icon + number in one row that opens Compliance checks. B3 (B10): title and ASIN in a full-width row on top, then the cover with the trigger row and three buttons. B4: B2 with the ASIN in the title row and the third row as three buttons, like B3. B4.6: B4 with the ASIN under the cover, always as wide as the cover. B4.7: B4.6 with the title row in the same solid colour as the trigger, and the target price and offer type after the trigger name when they fit. B5: one full-width card on top with the title, ASIN, trigger and target price; one tap opens Item details; under it the cover, Stock and Sales, and Flags as a wide row with the flag names. B6: B5 with the ASIN at the end of the trigger line, so the title has its own line. B7: B5 with the trigger in a small white chip.",
     value: tweaks.proScanLayout || 'orig',
     segments: true,
-    options: [{ value: 'orig', label: 'Org' }, { value: 'a4', label: 'B1' }, { value: 'a6', label: 'B2' }, { value: 'a21', label: 'B3' }, { value: 'a28', label: 'B4' }, { value: 'a30', label: 'B5' }, { value: 'a31', label: 'B6' }, { value: 'a32', label: 'B7' }],
+    options: [{ value: 'orig', label: 'Org' }, { value: 'a4', label: 'B1' }, { value: 'a6', label: 'B2' }, { value: 'a21', label: 'B3' }, { value: 'a33', label: 'B4' }, { value: 'a35', label: 'B4.6' }, { value: 'a36', label: 'B4.7' }, { value: 'a30', label: 'B5' }, { value: 'a31', label: 'B6' }, { value: 'a32', label: 'B7' }],
     onChange: v => setTweak('proScanLayout', v)
   }));
 }
@@ -72585,6 +72823,8 @@ function BookzyTweaks({
 const BZ_TWEAK_KEY = 'bzpg.tweaks.' + (location.hash.slice(1).split('--')[0] || 'main-app');
 const BZ_HAD_TWEAKS = (() => {
   try {
+    const old = localStorage.getItem(BZ_TWEAK_KEY), gone = /"proScanLayout":\s*"a(28|34)"/; // 29 Dec 2026: the old B4 (a28) and B4.5 (a34) are gone; their choice moves to B4 (a33)
+    if (old && gone.test(old)) localStorage.setItem(BZ_TWEAK_KEY, old.replace(gone, '"proScanLayout":"a33"'));
     return localStorage.getItem(BZ_TWEAK_KEY) != null;
   } catch (e) {
     return true;
